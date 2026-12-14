@@ -18,10 +18,11 @@ final class RoadEngine implements AutoCloseable {
     private final java.util.concurrent.ExecutorService objectWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final class TimedBoxes {final List<Box> boxes;final long ms;TimedBoxes(List<Box> b,long t){boxes=b;ms=t;}}
     private VehicleClassifier classifier;
-    private final TemporalObjectTracker lightTracker=new TemporalObjectTracker(),objectTracker=new TemporalObjectTracker();
+    private final TemporalObjectTracker lightTracker=new TemporalObjectTracker(),objectTracker=new TemporalObjectTracker(),signTracker=new TemporalObjectTracker();
+    private final RecentSigns recentSigns=new RecentSigns();
     private final Map<Long,TrafficLightClassifier.Stability> lightColors=new HashMap<>();
     private int trackedWidth=-1,trackedHeight=-1;
-    private void resetTracking(){lightTracker.clear();objectTracker.clear();lightColors.clear();trackedWidth=-1;trackedHeight=-1;}
+    private void resetTracking(){lightTracker.clear();objectTracker.clear();signTracker.clear();recentSigns.clear();lightColors.clear();trackedWidth=-1;trackedHeight=-1;}
     private TrafficLightClassifier.State observeLight(Bitmap image,RectF r){
         int l=Math.max(0,(int)Math.floor(r.left)),t=Math.max(0,(int)Math.floor(r.top)),rr=Math.min(image.getWidth(),(int)Math.ceil(r.right)),bb=Math.min(image.getHeight(),(int)Math.ceil(r.bottom));
         int w=rr-l,h=bb-t;if(w<6||h<6||Math.max(w,h)<9||w>256||h>256)return TrafficLightClassifier.State.UNKNOWN;
@@ -48,6 +49,17 @@ final class RoadEngine implements AutoCloseable {
             output.add(new Box(new RectF(o.left,o.top,o.right,o.bottom),o.score,result.label,Color.CYAN,null,result.retained,true));
         }
         return output;
+    }
+    private List<Box> stabilizeSigns(List<Box> boxes,float acquire,long now,boolean temporal){
+        if(!temporal){signTracker.clear();recentSigns.clear();List<Box> out=new ArrayList<>();for(Box box:boxes)if(box.score>=acquire)out.add(box);return out;}
+        List<Box> out=new ArrayList<>();
+        for(TemporalObjectTracker.Result result:signTracker.update(observations(boxes),acquire,now)){
+            if(!result.confirmed)continue;
+            TemporalObjectTracker.Observation o=result.geometry;
+            if(!result.retained)recentSigns.observe(result.label,now);
+            out.add(new Box(new RectF(o.left,o.top,o.right,o.bottom),o.score,result.label,Color.rgb(255,161,65),null,result.retained,true));
+        }
+        return out;
     }
     private long nextClassify=0;
     private final List<Identity> identities=new ArrayList<>();
@@ -217,6 +229,7 @@ final class RoadEngine implements AutoCloseable {
         return (make+" "+p.model+(gen.isEmpty()?"":" "+gen)).trim();
     }
     static void drawBoxes(Canvas c,Bitmap b,List<Box> boxes,boolean schematic){
+        SignPainter signPainter=new SignPainter();
         Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);float fs=Math.max(15,Math.min(b.getWidth(),b.getHeight())/34f);p.setTextSize(fs);p.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         List<Box> ordered=new ArrayList<>(boxes);ordered.sort((x,y)->Float.compare(x.rect.bottom,y.rect.bottom));
         for(Box x:ordered){RectF r=x.rect;if(r.width()<3||r.height()<3)continue;
@@ -227,11 +240,13 @@ final class RoadEngine implements AutoCloseable {
                 if(human){float rad=Math.min(w*.24f,h*.14f);c.drawCircle(cx,r.top+rad,rad,p);c.drawRoundRect(cx-w*.22f,r.top+h*.3f,cx+w*.22f,r.bottom-h*.3f,rad,rad,p);p.setStrokeWidth(Math.max(2,w*.13f));c.drawLine(cx-w*.08f,r.bottom-h*.33f,cx-w*.2f,r.bottom,p);c.drawLine(cx+w*.08f,r.bottom-h*.33f,cx+w*.2f,r.bottom,p);}
                 else if(bike){p.setStyle(Paint.Style.STROKE);c.drawOval(new RectF(r.left,r.bottom-h*.35f,r.left+w*.38f,r.bottom),p);c.drawOval(new RectF(r.right-w*.38f,r.bottom-h*.35f,r.right,r.bottom),p);c.drawLine(r.left+w*.2f,r.bottom-h*.17f,cx,r.top+h*.25f,p);c.drawLine(cx,r.top+h*.25f,r.right-w*.2f,r.bottom-h*.17f,p);}
                 else if(signal){drawTrafficLight(c,b,r,x.light,fs,p);}
-                else if(sign){c.drawRoundRect(r,Math.min(w,h)*.15f,Math.min(w,h)*.15f,p);}
+                else if(sign){SignCatalog symbol=SignCatalog.of(x.name);if(symbol.kind==SignCatalog.Kind.TEXT)c.drawRoundRect(r,Math.min(w,h)*.15f,Math.min(w,h)*.15f,p);}
                 else{p.setColor(0xff536879);c.drawRoundRect(r,w*.14f,w*.14f,p);p.setColor(0xff9bb0c0);c.drawRoundRect(new RectF(r.left+w*.15f,r.top+h*.12f,r.right-w*.15f,r.top+h*.47f),w*.08f,w*.08f,p);p.setColor(0xffe6edf2);c.drawRoundRect(new RectF(r.left+w*.12f,r.bottom-h*.21f,r.left+w*.3f,r.bottom-h*.1f),2,2,p);c.drawRoundRect(new RectF(r.right-w*.3f,r.bottom-h*.21f,r.right-w*.12f,r.bottom-h*.1f),2,2,p);}
             }else{
                 p.setStyle(Paint.Style.STROKE);float k=Math.min(w,h)*.25f;c.drawLine(r.left,r.top,r.left+k,r.top,p);c.drawLine(r.left,r.top,r.left,r.top+k,p);c.drawLine(r.right,r.top,r.right-k,r.top,p);c.drawLine(r.right,r.top,r.right,r.top+k,p);c.drawLine(r.left,r.bottom,r.left+k,r.bottom,p);c.drawLine(r.left,r.bottom,r.left,r.bottom-k,p);c.drawLine(r.right,r.bottom,r.right-k,r.bottom,p);c.drawLine(r.right,r.bottom,r.right,r.bottom-k,p);
             }
+            SignCatalog symbol=sign?SignCatalog.of(x.name):null;
+            if(symbol!=null&&symbol.kind!=SignCatalog.Kind.TEXT){float size=Math.min(b.getWidth()*.18f,Math.max(fs*1.9f,Math.min(w,h)));float sx=clamp(cx-size/2,0,b.getWidth()-size),sy=clamp(schematic?cy-size/2:r.top-size-fs*.15f,0,b.getHeight()-size);int layer=x.retained?c.saveLayerAlpha(sx,sy,sx+size,sy+size,150):-1;signPainter.draw(c,symbol,sx,sy,size);if(layer>=0)c.restoreToCount(layer);continue;}
             p.setStyle(Paint.Style.FILL);String label=signal&&x.light!=null?"Semafor · "+(x.retained?"sledovaný":x.light.label):x.name+(x.retained?" · sledované":"");float maxW=b.getWidth()*.9f;while(p.measureText(label)>maxW&&label.length()>4)label=label.substring(0,label.length()-2);float tw=p.measureText(label)+fs*.65f;float lx=clamp(cx-tw/2,0,Math.max(0,b.getWidth()-tw)),ly=Math.max(fs*1.35f,r.top-fs*.15f);
             p.setColor(0xd9111923);c.drawRoundRect(lx,ly-fs*1.25f,lx+tw,ly+fs*.1f,fs*.23f,fs*.23f,p);p.setColor(color);c.drawText(label,lx+fs*.32f,ly-fs*.16f,p);
         }
@@ -255,14 +270,14 @@ final class RoadEngine implements AutoCloseable {
         int n=(int)s[2],classes=(int)s[1]-4;FloatBuffer f=t.getFloatBuffer();List<Box> list=new ArrayList<>();
         for(int i=0;i<n;i++){int cls=0;float best=f.get(4*n+i);for(int j=1;j<classes;j++){float q=f.get((4+j)*n+i);if(q>best){best=q;cls=j;}}if(!Float.isFinite(best)||best<threshold)continue;float x=f.get(i),y=f.get(n+i),w=f.get(2*n+i),h=f.get(3*n+i);list.add(new Box(in.transform(x-w/2,y-h/2,x+w/2,y+h/2,b),best,m.labels.getOrDefault(cls,"class "+cls),Color.rgb(255,161,65)));}return list;
     }
-    Result infer(Bitmap image,boolean road,boolean objects,boolean sign,boolean lights,float threshold,float lightThreshold,float signThreshold,boolean detailLights,boolean identify,boolean schematic)throws Exception{
+    Result infer(Bitmap image,boolean road,boolean objects,boolean sign,boolean lights,float threshold,float lightThreshold,float signThreshold,boolean detailLights,boolean identify,boolean schematic,boolean temporalSigns)throws Exception{
         long begin=System.nanoTime();
         long trackingTime=android.os.SystemClock.elapsedRealtime();if(trackedWidth!=image.getWidth()||trackedHeight!=image.getHeight()){resetTracking();trackedWidth=image.getWidth();trackedHeight=image.getHeight();}
-        float lightRetention=TemporalObjectTracker.retentionThreshold(lightThreshold),objectRetention=TemporalObjectTracker.retentionThreshold(threshold);
+        float lightRetention=TemporalObjectTracker.retentionThreshold(lightThreshold),objectRetention=TemporalObjectTracker.retentionThreshold(threshold),signRetention=temporalSigns?TemporalObjectTracker.retentionThreshold(signThreshold):signThreshold;
         Bitmap b=schematic?Bitmap.createBitmap(image.getWidth(),image.getHeight(),Bitmap.Config.ARGB_8888):image.copy(Bitmap.Config.ARGB_8888,true);Canvas c=new Canvas(b);if(schematic)c.drawColor(0xff111923);List<Box> boxes=new ArrayList<>(),vehicleDetections=new ArrayList<>(),signDetections=new ArrayList<>();StringBuilder status=new StringBuilder();
         boolean useCoco=coco!=null&&(objects||lights||(sign&&signs==null));boolean useLane=(road||(objects&&coco==null))&&lanes!=null;
         java.util.concurrent.CompletableFuture<TimedBoxes> objectFuture=null;
-        if(useLane&&useCoco&&lanes.cpuOnly&&coco.cpuOnly){objectFuture=java.util.concurrent.CompletableFuture.supplyAsync(()->{long st=System.nanoTime();try{return new TimedBoxes(cocoBoxes(coco,image,objectRetention,lightRetention,signThreshold,objects,lights,sign&&signs==null),(System.nanoTime()-st)/1000000);}catch(Exception ex){throw new java.util.concurrent.CompletionException(ex);}},objectWorker);}
+        if(useLane&&useCoco&&lanes.cpuOnly&&coco.cpuOnly){objectFuture=java.util.concurrent.CompletableFuture.supplyAsync(()->{long st=System.nanoTime();try{return new TimedBoxes(cocoBoxes(coco,image,objectRetention,lightRetention,signRetention,objects,lights,sign&&signs==null),(System.nanoTime()-st)/1000000);}catch(Exception ex){throw new java.util.concurrent.CompletionException(ex);}},objectWorker);}
         try{
         if(useLane){
             long start=System.nanoTime();Input p=new Input(image,lanes,true);long runStart=System.nanoTime(),postStart;lanes.preNs=runStart-start;
@@ -273,13 +288,14 @@ final class RoadEngine implements AutoCloseable {
             }
             long finish=System.nanoTime();lanes.postNs=finish-postStart;status.append("YOLOP ").append((finish-start)/1000000).append(" ms").append(lanes.stageTimes()).append(" · ").append(lanes.backend());
         }
-        List<Box> generic=new ArrayList<>(),lightDetections=new ArrayList<>();if(useCoco){long st=System.nanoTime();TimedBoxes detected=objectFuture==null?new TimedBoxes(cocoBoxes(coco,image,objectRetention,lightRetention,signThreshold,objects,lights,sign&&signs==null),(System.nanoTime()-st)/1000000):objectFuture.get();for(Box x:detected.boxes){if(x.name.equals("STOP")){if(sign&&signs==null)signDetections.add(x);}else if(x.name.equals("Semafor")){if(lights)lightDetections.add(x);}else if(objects){generic.add(x);}}status.append("\nYOLOX ").append(detected.ms).append(" ms").append(coco.stageTimes()).append(" · ").append(coco.backend());if(objectFuture!=null)status.append(" · paralelne s YOLOP");}
+        List<Box> generic=new ArrayList<>(),lightDetections=new ArrayList<>();if(useCoco){long st=System.nanoTime();TimedBoxes detected=objectFuture==null?new TimedBoxes(cocoBoxes(coco,image,objectRetention,lightRetention,signRetention,objects,lights,sign&&signs==null),(System.nanoTime()-st)/1000000):objectFuture.get();for(Box x:detected.boxes){if(x.name.equals("STOP")){if(sign&&signs==null)signDetections.add(x);}else if(x.name.equals("Semafor")){if(lights)lightDetections.add(x);}else if(objects){generic.add(x);}}status.append("\nYOLOX ").append(detected.ms).append(" ms").append(coco.stageTimes()).append(" · ").append(coco.backend());if(objectFuture!=null)status.append(" · paralelne s YOLOP");}
         if(objects){List<Box> stabilized=stabilizeObjects(coco!=null?generic:vehicleDetections,threshold,trackingTime);generic=stabilized;vehicleDetections=new ArrayList<>();for(Box x:stabilized)if(vehicle(x)&&!x.retained)vehicleDetections.add(x);long held=stabilized.stream().filter(x->x.retained).count();status.append("\nObjekty: ").append(stabilized.size()-held).append(" detegované / ").append(held).append(" sledované");}else objectTracker.clear();
-        if(sign&&signs!=null){long start=System.nanoTime();Input p=new Input(image,signs,false);try(OrtSession.Result r=signs.run(p.data)){signDetections=nms(signBoxes(signs,r,b,p,signThreshold));}status.append("\nZnačky ").append((System.nanoTime()-start)/1000000).append(" ms · ").append(signs.backend());}
+        if(sign&&signs!=null){long start=System.nanoTime();Input p=new Input(image,signs,false);try(OrtSession.Result r=signs.run(p.data)){signDetections=nms(signBoxes(signs,r,b,p,signRetention));}status.append("\nZnačky ").append((System.nanoTime()-start)/1000000).append(" ms · ").append(signs.backend());}
         else if(sign)status.append(coco!=null?"\nZnačky: iba STOP (COCO), širší model importuj":"\nModel značiek nie je načítaný.");
+        if(sign){signDetections=stabilizeSigns(signDetections,signThreshold,trackingTime,temporalSigns);status.append("\nZnačky potvrdené: ").append(signDetections.size());}else{signTracker.clear();recentSigns.clear();}
         if(lights){long lightStart=System.nanoTime();if(detailLights&&coco!=null){long detailStart=System.nanoTime();int cropH=Math.max(1,Math.round(image.getHeight()*.65f));Bitmap crop=Bitmap.createBitmap(image,0,0,image.getWidth(),cropH);try{List<Box> extra=cocoBoxes(coco,crop,objectRetention,lightRetention,signThreshold,false,true,false);lightDetections.addAll(extra);lightDetections=nms(lightDetections);status.append("\nDetail semaforov ").append((System.nanoTime()-detailStart)/1000000).append(" ms");}finally{if(crop!=image)crop.recycle();}}lightDetections=classifyLights(image,lightDetections,lightThreshold,trackingTime);long heldLights=lightDetections.stream().filter(x->x.retained).count();status.append("\nSemafory: ").append(lightDetections.size()-heldLights).append(" detegované / ").append(heldLights).append(" sledované · farba (heuristika) ").append((System.nanoTime()-lightStart)/1000000).append(" ms");}else{lightTracker.clear();lightColors.clear();}
-        drawBoxes(c,b,identify(image,generic,identify),schematic);drawBoxes(c,b,signDetections,schematic);drawBoxes(c,b,lightDetections,schematic);long ms=(System.nanoTime()-begin)/1000000;status.append("\nCelkom ").append(ms).append(" ms · ").append(String.format(Locale.US,"%.1f",1000.0/Math.max(1,ms))).append(" FPS inferencie (nie kamera)");
-        return new Result(b,status.toString(),vehicleDetections,signDetections);
+        drawBoxes(c,b,identify(image,generic,identify),schematic);drawBoxes(c,b,signDetections,schematic);drawBoxes(c,b,lightDetections,schematic);if(schematic&&sign)new SignPainter().strip(c,b,recentSigns.current(trackingTime),trackingTime);long ms=(System.nanoTime()-begin)/1000000;status.append("\nCelkom ").append(ms).append(" ms · ").append(String.format(Locale.US,"%.1f",1000.0/Math.max(1,ms))).append(" FPS inferencie (nie kamera)");
+        List<Box> freshSigns=new ArrayList<>();for(Box box:signDetections)if(!box.retained)freshSigns.add(box);return new Result(b,status.toString(),vehicleDetections,freshSigns);
         }catch(Exception|LinkageError failure){b.recycle();throw failure;}finally{if(objectFuture!=null)try{objectFuture.join();}catch(java.util.concurrent.CompletionException ignored){}}
     }
     public void close()throws Exception {objectWorker.shutdown();if(lanes!=null)lanes.close();if(signs!=null)signs.close();if(coco!=null)coco.close();if(classifier!=null)classifier.close();}

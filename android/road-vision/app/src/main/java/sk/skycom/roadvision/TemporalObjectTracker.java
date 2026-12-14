@@ -21,8 +21,8 @@ final class TemporalObjectTracker {
         }
     }
     static final class Result {
-        final long id;final Observation geometry;final String label;final boolean retained;
-        Result(long id,Observation g,String label,boolean retained){this.id=id;geometry=g;this.label=label;this.retained=retained;}
+        final long id;final Observation geometry;final String label;final boolean retained,confirmed;
+        Result(long id,Observation g,String label,boolean retained,boolean confirmed){this.id=id;geometry=g;this.label=label;this.retained=retained;this.confirmed=confirmed;}
     }
     private static final class Track {
         final long id;final String family;Observation geometry;String stable,pending="";int pendingHits,hits,misses;long lastStrong=-1;boolean confirmed;
@@ -64,14 +64,14 @@ final class TemporalObjectTracker {
             if(duplicate)continue;
             Track t=match==null?new Track(nextId++,o):match;
             if(match!=null)used.add(match);
-            if(strong){t.strong(o,now);out.add(new Result(t.id,t.geometry,t.stable,false));next.add(t);}
-            else {t.weak(o);if(t.retain(now)){out.add(new Result(t.id,t.geometry,t.stable,true));next.add(t);}}
+            if(strong){t.strong(o,now);out.add(new Result(t.id,t.geometry,t.stable,false,t.confirmed));next.add(t);}
+            else {t.weak(o);if(t.retain(now)){out.add(new Result(t.id,t.geometry,t.stable,true,t.confirmed));next.add(t);}}
         }
         for(Track t:tracks){
             if(used.contains(t)||t.expired(now))continue;
             t.weak(null);if(!t.retain(now))continue;
             boolean duplicate=false;for(Result result:out)if(family(result.label).equals(t.family)&&iou(t.geometry,result.geometry)>.30f){duplicate=true;break;}
-            if(!duplicate){out.add(new Result(t.id,t.geometry,t.stable,true));next.add(t);}
+            if(!duplicate){out.add(new Result(t.id,t.geometry,t.stable,true,t.confirmed));next.add(t);}
         }
         tracks=next;return out;
     }
