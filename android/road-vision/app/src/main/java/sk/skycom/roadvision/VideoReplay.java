@@ -48,7 +48,7 @@ final class VideoReplay {
         speed.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> a){}public void onItemSelected(AdapterView<?> a,View v,int p,long id){rate=new float[]{.25f,.5f,.75f,1f,1.5f,2f}[p];applyRate();}});
         row.addView(speed,new LinearLayout.LayoutParams(0,-2,1.2f));controls.addView(clock);controls.addView(timeline);controls.addView(row);controls.addView(aiTime);controls.setVisibility(View.GONE);
     }
-    private Button button(String text,Runnable action){Button b=new Button(context);b.setText(text);b.setAllCaps(false);b.setOnClickListener(v->action.run());return b;}
+    private Button button(String text,Runnable action){Button b=new Button(context);b.setText(text);b.setAllCaps(false);b.setTextColor(0xffe8f0fa);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff203747);bg.setCornerRadius(12*context.getResources().getDisplayMetrics().density);b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x3342e1c0),bg,null));b.setOnClickListener(v->action.run());return b;}
     void open(Uri uri,Runnable invalidated,Runnable sampler,Consumer<String> onError){close();source=uri;invalidate=invalidated;sample=sampler;error=onError;wantPlay=true;rate=1;speed.setSelection(3);clock.setText("Načítavam video…");aiTime.setText("AI: čakám na snímku");texture.setVisibility(View.VISIBLE);controls.setVisibility(View.VISIBLE);if(texture.isAvailable())prepare(texture.getSurfaceTexture());handler.post(tick);}
     private void prepare(SurfaceTexture t){
         if(media!=null||source==null||t==null)return;
