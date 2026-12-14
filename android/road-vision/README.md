@@ -36,3 +36,8 @@ TensorFlow Lite GPU delegate is preferred on a single worker thread, with CPU fa
 ## v0.5.0 — Road Test Edition
 
 Camera opens in fullscreen AI mode. A single full-size stage is used; raw preview and synchronized AI frames are never shown as two small stacked views. Bottom controls: Menu, AI/LIVE/2D (cycle), AI functions (live toggles), Stop. Screen stays awake while the activity is visible. Camera analysis requests 1280×720; Fast caps processed long edge at 960, Balanced at 1280, Eco at 640 (does not override actual camera resolution). Exact model identification defaults off and may be enabled live. FPS output is smoothed from UI frame delivery, not camera FPS; AI ms is engine time. NNAPI setting still requires stopping/reloading and is not proof of NPU use. Specialized European sign weights remain unbundled pending license and compatibility verification; STOP from YOLOX and custom ONNX import remain available. 2D schematic is not metric 3D. Use as a passenger or with recorded footage; not an ADAS. Debug APK may require uninstall of the previous build if CI signing certificates differ.
+
+
+## v0.5.1 — Camera recovery
+
+CameraX preview remains visible and attached underneath the AI image. Until the first successful inference, the live camera is shown. AI processing failure keeps the raw preview running, displays an error, and allows retry by stopping and starting the camera. If combined use cases cannot bind, preview-only is attempted. GPS permission is no longer requested automatically at camera startup: enable it from the GPS toggle (off/on) or Android app settings while parked. No hardware-camera validation was performed in CI.
