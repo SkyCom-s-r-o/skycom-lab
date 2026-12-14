@@ -6,7 +6,6 @@ import org.json.*;
 import org.tensorflow.lite.*;
 import org.tensorflow.lite.gpu.GpuDelegate;
 import java.io.*;
-import java.net.*;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -27,18 +26,13 @@ final class VehicleClassifier implements AutoCloseable {
         if(!f.isFile()||f.length()<1||f.length()>limit)return false;
         MessageDigest d=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(f)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)d.update(b,0,n);}return hex(d.digest()).equals(hash);
     }
-    static void download(Context context,Progress p)throws Exception{
+    static void install(Context context,Progress p)throws Exception{
         File folder=dir(context);if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("Model directory unavailable");
-        for(int i=0;i<NAMES.length;i++){File dst=new File(folder,NAMES[i]);if(verified(dst,HASHES[i],LIMITS[i]))continue;File tmp=new File(folder,NAMES[i]+".part");p.update("Sťahujem "+NAMES[i]+"…");
-            URL u=new URL(BASE+NAMES[i]);HttpURLConnection conn=null;try{
-                for(int redirects=0;redirects<6;redirects++){if(!"https".equals(u.getProtocol())||!(u.getHost().equals("github.com")||u.getHost().endsWith(".githubusercontent.com")))throw new IOException("Unexpected model host");
-                    conn=(HttpURLConnection)u.openConnection();conn.setConnectTimeout(15000);conn.setReadTimeout(30000);conn.setInstanceFollowRedirects(false);int code=conn.getResponseCode();
-                    if(code>=300&&code<400){String loc=conn.getHeaderField("Location");conn.disconnect();conn=null;if(loc==null)throw new IOException("Missing redirect");u=new URL(u,loc);continue;}if(code!=200)throw new IOException("HTTP "+code);break;}
-                if(conn==null)throw new IOException("Too many redirects");
-                try(InputStream in=conn.getInputStream();OutputStream out=new FileOutputStream(tmp)){byte[] b=new byte[65536];long total=0;int n;while((n=in.read(b))!=-1){total+=n;if(total>LIMITS[i])throw new IOException("Model file too large");out.write(b,0,n);}}
+        for(int i=0;i<NAMES.length;i++){File dst=new File(folder,NAMES[i]);if(verified(dst,HASHES[i],LIMITS[i]))continue;File tmp=new File(folder,NAMES[i]+".part");p.update("Pripravujem "+NAMES[i]+"…");
+            try{try(InputStream in=context.getAssets().open("autovision/"+NAMES[i]);OutputStream out=new FileOutputStream(tmp)){byte[] b=new byte[65536];long total=0;int n;while((n=in.read(b))!=-1){total+=n;if(total>LIMITS[i])throw new IOException("Model file too large");out.write(b,0,n);}}
                 if(!verified(tmp,HASHES[i],LIMITS[i]))throw new IOException("SHA-256 mismatch: "+NAMES[i]);
                 java.nio.file.Files.move(tmp.toPath(),dst.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            }finally{if(conn!=null)conn.disconnect();tmp.delete();}
+            }finally{tmp.delete();}
         }
     }
     static String read(File f)throws IOException{return new String(java.nio.file.Files.readAllBytes(f.toPath()),StandardCharsets.UTF_8);}
@@ -50,7 +44,7 @@ final class VehicleClassifier implements AutoCloseable {
     private final double temperature,ood;
     private Interpreter interpreter;private GpuDelegate gpu;private String backend;
     VehicleClassifier(Context c,boolean preferGpu)throws Exception{
-        File folder=dir(c);for(int i=0;i<NAMES.length;i++)if(!verified(new File(folder,NAMES[i]),HASHES[i],LIMITS[i]))throw new IOException("Model chýba alebo má nesprávny SHA-256. Stiahni ho znovu.");
+        File folder=dir(c);for(int i=0;i<NAMES.length;i++)if(!verified(new File(folder,NAMES[i]),HASHES[i],LIMITS[i]))throw new IOException("Model chýba alebo má nesprávny SHA-256. Preinštaluj APK.");
         model=new File(folder,NAMES[0]);labels=new JSONArray(read(new File(folder,NAMES[1])));JSONObject m=new JSONObject(read(new File(folder,NAMES[2])));
         size=m.getInt("input_size");count=m.getInt("num_classes");temperature=m.getDouble("temperature");ood=m.optDouble("ood_threshold",.05);thresholds=m.getJSONObject("confidence_thresholds");
         if(size!=384||count!=897||labels.length()!=count||temperature<=0||!Double.isFinite(temperature))throw new IOException("Unexpected manifest");
