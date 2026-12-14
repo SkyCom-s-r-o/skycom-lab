@@ -10,6 +10,8 @@ final class RoadEngine implements AutoCloseable {
     private static final OrtEnvironment ENV=OrtEnvironment.getEnvironment();
     private volatile Model lanes, signs, coco;
     private static volatile String nativeDir="";
+    static String availableProviders(){return OrtEnvironment.getAvailableProviders().toString();}
+    static boolean hasNnapi(){return OrtEnvironment.getAvailableProviders().stream().anyMatch(p->p.name().toUpperCase(Locale.ROOT).contains("NNAPI"));}
     void configureNativeLibraries(String dir){nativeDir=dir==null?"":dir;if(nativeDir.isEmpty())return;try{String old=android.system.Os.getenv("ADSP_LIBRARY_PATH");String paths=nativeDir+";/vendor/lib/rfsa/adsp;/odm/lib/rfsa/adsp;/system/lib/rfsa/adsp;/system/vendor/lib/rfsa/adsp;/dsp";if(old!=null&&!old.isEmpty()&&!old.startsWith(nativeDir+";"))paths+=";"+old;android.system.Os.setenv("ADSP_LIBRARY_PATH",paths,true);android.util.Log.i("RoadVision","DSP library directory: "+nativeDir+"; HTP v79 stub="+new java.io.File(nativeDir,"libQnnHtpV79Stub.so").isFile()+"; skel="+new java.io.File(nativeDir,"libQnnHtpV79Skel.so").isFile());}catch(Exception ex){android.util.Log.w("RoadVision","DSP library path setup failed",ex);}}
     String backendReport(){Model l=lanes,c=coco,s=signs;return "YOLOP: "+(l==null?"nenačítaný":l.backend())+"\nYOLOX: "+(c==null?"nenačítaný":c.backend())+"\nZnačky: "+(s==null?"iba STOP / COCO":s.backend());}
     private final java.util.concurrent.ExecutorService objectWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -26,14 +28,22 @@ final class RoadEngine implements AutoCloseable {
         final String path; OrtSession session; volatile int accelerator; int profileRuns=0; volatile boolean cpuOnly=false; volatile String evidence=""; Bitmap inputBitmap; int[] pixels; FloatBuffer inputBuffer; int width,height; String input,output; Map<Integer,String> labels=new HashMap<>();
         Model(String p,int accelerated)throws Exception {path=p;open(accelerated);}
         void open(int accelerated)throws Exception {
+            final long initStart=android.os.SystemClock.elapsedRealtime();
+            final String modelName=new java.io.File(path).getName();
+            android.util.Log.i("RoadVision","ORT session start: "+modelName+" backend="+accelerated+" available="+OrtEnvironment.getAvailableProviders());
             if(session!=null){session.close();session=null;}
             try(OrtSession.SessionOptions options=new OrtSession.SessionOptions()){
                 options.setIntraOpNumThreads(3);
                 options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
+                if(accelerated==1){
+                    options.setLoggerId("RoadVision-"+modelName);
+                    options.setSessionLogLevel(OrtLoggingLevel.ORT_LOGGING_LEVEL_VERBOSE);
+                    options.setSessionLogVerbosityLevel(1);
+                }
                 if(accelerated==1){java.io.File lib=new java.io.File(nativeDir,"libQnnHtp.so");options.addQnn(Map.of("backend_path",lib.isFile()?lib.getAbsolutePath():"libQnnHtp.so","enable_htp_fp16_precision","1","htp_performance_mode","balanced"));}
                 if(accelerated==2)options.addNnapi();
                 if(accelerated!=0)options.enableProfiling(path+".ortprofile");
-                session=ENV.createSession(path,options);accelerator=accelerated;cpuOnly=accelerated==0;profileRuns=0;evidence=accelerated==0?"":" · čakám na profil";
+                session=ENV.createSession(path,options);android.util.Log.i("RoadVision","ORT session created: "+modelName+" backend="+accelerated+" in "+(android.os.SystemClock.elapsedRealtime()-initStart)+" ms; hardware assignment pending profile");accelerator=accelerated;cpuOnly=accelerated==0;profileRuns=0;evidence=accelerated==0?"":" · čakám na profil";
             }catch(Exception|LinkageError e){if(accelerated!=0){android.util.Log.w("RoadVision","Accelerator init failed; CPU fallback",e);open(0);evidence=" · fallback: "+errorText(e);return;}throw e;}
             try{
                 input=session.getInputNames().iterator().next();

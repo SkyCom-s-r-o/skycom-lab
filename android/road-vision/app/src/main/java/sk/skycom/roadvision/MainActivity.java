@@ -136,6 +136,7 @@ public final class MainActivity extends ComponentActivity {
     }
     void switchAccelerator(int target){
         if(target==accelerator||closed)return;
+        if(target==2&&!RoadEngine.hasNnapi()){backend.setSelection(accelerator);Toast.makeText(this,"NNAPI nie je v tejto ORT knižnici dostupné. Vyber CPU alebo QNN HTP.",Toast.LENGTH_LONG).show();return;}
         if(active&&!live&&!replay){backend.setSelection(accelerator);Toast.makeText(this,"Počkaj na dokončenie analýzy fotografie.",Toast.LENGTH_SHORT).show();return;}
         if(loading){backend.setSelection(accelerator);Toast.makeText(this,"Prebieha načítanie modelov.",Toast.LENGTH_SHORT).show();return;}
         accelerator=target;nnapi=target==2;backend.setSelection(target);
@@ -145,7 +146,7 @@ public final class MainActivity extends ComponentActivity {
         updateCameraLayers();loadModels();
     }
     void chooseAccelerator(){new AlertDialog.Builder(this).setTitle("AI akcelerátor").setSingleChoiceItems(BACKENDS,accelerator,(dialog,which)->{dialog.dismiss();switchAccelerator(which);}).setNegativeButton("Zavrieť",null).show();}
-    String backendReport(){RoadEngine current=engine;return "Požadovaný: "+BACKENDS[accelerator]+(loading?" · načítavam…":loadedAccelerator<0?" · modely nenačítané":" · načítaná voľba "+BACKENDS[loadedAccelerator])+(loadIssue.isEmpty()?"":"\n"+loadIssue)+(current==null?"":"\n"+current.backendReport());}
+    String backendReport(){RoadEngine current=engine;return "ORT EP: "+(current==null?"načítavam":RoadEngine.availableProviders())+"\nPožadovaný: "+BACKENDS[accelerator]+(loading?" · načítavam…":loadedAccelerator<0?" · modely nenačítané":" · načítaná voľba "+BACKENDS[loadedAccelerator])+(loadIssue.isEmpty()?"":"\n"+loadIssue)+(current==null?"":"\n"+current.backendReport());}
     void showPerformance(){android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);String thermal=pm==null?"?":String.valueOf(pm.getCurrentThermalStatus());new AlertDialog.Builder(this).setTitle("Performance monitor").setMessage(backendReport()+"\n\nAI výstup: "+String.format(Locale.US,"%.1f FPS",renderedFps)+"\nThermal status: "+thermal+" (0 = normálny, 6 = shutdown)\n\n"+lastMetrics+"\n\nProfil EP po 8 úspešných inferenciách; počty sú udalosti uzlov, nie percento výkonu NPU.").setPositiveButton("OK",null).show();}
     void showQuickSettings(){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(20),dp(8),dp(20),dp(8));
@@ -172,15 +173,15 @@ public final class MainActivity extends ComponentActivity {
     static void copy(InputStream in,OutputStream out,long max)throws Exception{if(in==null)throw new IOException("File unavailable");byte[] b=new byte[65536];long total=0;int n;while((n=in.read(b))!=-1){total+=n;if(total>max)throw new IOException("File too large");out.write(b,0,n);}}
     void loadModels(){if(loading||closed)return;loading=true;buttons();refreshFullStats();final int accel=accelerator;worker.execute(()->{
         RoadEngine next=null;boolean success=false;boolean objLoaded=false,idLoaded=false,signLoaded=false;String failure="";
-        try{message("Načítavam YOLOP…");copyAsset("yolop.onnx",roadFile);next=new RoadEngine();next.configureNativeLibraries(getApplicationInfo().nativeLibraryDir);next.loadRoad(roadFile.getAbsolutePath(),accel);
+        try{message("Načítavam YOLOP…");android.util.Log.i("RoadVision","Model reload start: "+BACKENDS[accel]);copyAsset("yolop.onnx",roadFile);next=new RoadEngine();next.configureNativeLibraries(getApplicationInfo().nativeLibraryDir);next.loadRoad(roadFile.getAbsolutePath(),accel);
             String extras="";
-            try{File obj=new File(getFilesDir(),"yolox-nano.onnx");copyAsset("yolox-nano.onnx",obj);next.loadObjects(obj.getAbsolutePath(),accel);objLoaded=true;}catch(Exception|LinkageError e){extras+="\nYOLOX: "+e.getMessage();}
-            try{next.loadIdentity(this);idLoaded=true;}catch(Exception|LinkageError e){extras+="\nAutoVision: "+e.getMessage();}
+            try{message("Načítavam YOLOX…");File obj=new File(getFilesDir(),"yolox-nano.onnx");copyAsset("yolox-nano.onnx",obj);next.loadObjects(obj.getAbsolutePath(),accel);objLoaded=true;}catch(Exception|LinkageError e){extras+="\nYOLOX: "+e.getMessage();}
+            try{message("Načítavam AutoVision…");next.loadIdentity(this);idLoaded=true;}catch(Exception|LinkageError e){extras+="\nAutoVision: "+e.getMessage();}
             String signStatus;
             try{copyAsset("signs.onnx",signFile);next.loadSigns(signFile.getAbsolutePath(),accel);signLoaded=true;signStatus="Model značiek pripravený.";}catch(Exception|LinkageError e){signStatus="Značky: "+e.getMessage()+" · importuj kompatibilný ONNX.";}
             RoadEngine old=engine;engine=next;next=null;objectReady=objLoaded;identityReady=idLoaded;signReady=signLoaded;loadedAccelerator=accel;success=true;if(old!=null)try{old.close();}catch(Exception ignored){}message("Pripravené · "+signStatus+extras+"\nQNN/NNAPI sú experimentálne; skutočné priradenie uzlov ukáže profilovanie.");
         }catch(Exception|LinkageError e){if(next!=null)try{next.close();}catch(Exception ignored){}failure=e.getClass().getSimpleName()+": "+e.getMessage();android.util.Log.e("RoadVision","Model reload failed",e);message("Model: "+failure);}
-        finally{final boolean ok=success;final String why=failure;runOnUiThread(()->{loading=false;if(closed)return;if(ok){getPreferences(MODE_PRIVATE).edit().putInt("accelerator",accel).apply();loadIssue="";}else{loadIssue="Načítanie zlyhalo: "+why;if(loadedAccelerator>=0){accelerator=loadedAccelerator;backend.setSelection(accelerator);}Toast.makeText(this,loadIssue,Toast.LENGTH_LONG).show();}replayDirty=true;buttons();refreshFullStats();if(resumeReplayAfterLoad){resumeReplayAfterLoad=false;if(replay&&player.ready()&&!player.playing())player.toggle();}});}
+        finally{final boolean ok=success;final String why=failure;runOnUiThread(()->{loading=false;if(closed)return;if(ok){android.util.Log.i("RoadVision","Model reload complete: "+BACKENDS[accel]);getPreferences(MODE_PRIVATE).edit().putInt("accelerator",accel).apply();loadIssue="";}else{loadIssue="Načítanie zlyhalo: "+why;if(loadedAccelerator>=0){accelerator=loadedAccelerator;backend.setSelection(accelerator);}Toast.makeText(this,loadIssue,Toast.LENGTH_LONG).show();}replayDirty=true;buttons();refreshFullStats();if(resumeReplayAfterLoad){resumeReplayAfterLoad=false;if(replay&&player.ready()&&!player.playing())player.toggle();}});}
     });}
     void requestCamera(){if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)startCamera();else permission.launch(Manifest.permission.CAMERA);}
     void startCamera(){if(active||loading||engine==null||closed)return;active=true;live=true;sourceAiDisabled=false;aiFault=false;cameraFrameReady=false;cameraProblem="";lastOcr=0;lastFix=null;log.resetPending();int token=++generation;lastUiFrame=0;renderedFps=0;schematic=false;setDisplayMode(1);buttons();startLocation(false);

@@ -75,3 +75,8 @@ When all three persistent signing settings are absent, CI builds a separate `sk.
 
 
 CI retries Gradle up to three times only for recognized transient repository/network errors (HTTP 429/502/503/504, timeouts, resets), with 60/120-second backoff. Other errors fail immediately; existing dependency versions, signing checks and APK verification are unchanged.
+
+
+### QA — accelerator diagnostics
+
+QA adds verbose ORT session logging for QNN, model-specific session initialization timing, available EP reporting and rejection of an unavailable NNAPI selection. This is diagnostic only; it does not force strict CPU fallback disabling or guarantee HTP offload. Android Logcat: filter `RoadVision`, `onnxruntime`, `QNN`, `HTP`, `FastRPC`, `cdsp` during a QNN switch. Verbose QNN logging can affect benchmark results. Build locally on QA; no automatic APK workflow on QA.
