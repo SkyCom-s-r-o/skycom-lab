@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
     <queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
-    <application android:label="SKYCOM Road Vision" android:icon="@drawable/ic_road_vision" android:roundIcon="@drawable/ic_road_vision" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false">
+    <application android:label="${roadVisionLabel}" android:icon="@drawable/ic_road_vision" android:roundIcon="@drawable/ic_road_vision" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false">
         <uses-native-library android:name="libcdsprpc.so" android:required="false"/>
         <uses-native-library android:name="libOpenCL.so" android:required="false"/>
         <activity android:name=".VehicleActivity" android:exported="false"/>

@@ -31,18 +31,26 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: false
-      - name: Require persistent APK signing configuration
+      - name: Select signing mode
+        id: signing
         env:
           RV_KEYSTORE: ${{ secrets.ROAD_VISION_KEYSTORE_BASE64 }}
           RV_PASSWORD: ${{ secrets.ROAD_VISION_KEYSTORE_PASSWORD }}
           RV_CERT_SHA256: ${{ vars.ROAD_VISION_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          if [[ -z "$RV_KEYSTORE" || -z "$RV_PASSWORD" || -z "$RV_CERT_SHA256" ]]; then
-            echo "::error::Set up the persistent signing key using android/road-vision/scripts/setup-signing.ps1. Refusing to publish an APK with a transient debug key."
+          if [[ -z "$RV_KEYSTORE" && -z "$RV_PASSWORD" && -z "$RV_CERT_SHA256" ]]; then
+            echo "::warning::No persistent signing configuration. Building separate TEST application (sk.skycom.roadvision.test), not a regular update."
+            echo "mode=test" >> "$GITHUB_OUTPUT"
+            echo "artifact=SKYCOM-Road-Vision-TEST" >> "$GITHUB_OUTPUT"
+          elif [[ -z "$RV_KEYSTORE" || -z "$RV_PASSWORD" || -z "$RV_CERT_SHA256" ]]; then
+            echo "::error::Incomplete persistent signing configuration. Restore all three settings before building."
             exit 1
+          else
+            [[ "${RV_CERT_SHA256,,}" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid expected signing certificate SHA-256"; exit 1; }
+            echo "mode=stable" >> "$GITHUB_OUTPUT"
+            echo "artifact=SKYCOM-Road-Vision-Android" >> "$GITHUB_OUTPUT"
           fi
-          [[ "${RV_CERT_SHA256,,}" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid expected signing certificate SHA-256"; exit 1; }
       - name: Fetch and verify real model assets
         run: |
           set -euo pipefail
@@ -104,8 +112,17 @@ jobs:
           print('Fabia classes:', [x['class_name'] for x in labels if 'fabia' in x['class_name'].lower()])
           PY
       - name: Assemble debug APK
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        env:
+          RV_MODE: ${{ steps.signing.outputs.mode }}
+        run: |
+          set -euo pipefail
+          if [[ "$RV_MODE" == test ]]; then
+            gradle --no-daemon -ProadVisionTestBuild=true :app:testDebugUnitTest :app:assembleDebug
+          else
+            gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+          fi
       - name: Sign and verify APK with persistent project key
+        if: steps.signing.outputs.mode == 'stable'
         env:
           RV_KEYSTORE: ${{ secrets.ROAD_VISION_KEYSTORE_BASE64 }}
           RV_PASSWORD: ${{ secrets.ROAD_VISION_KEYSTORE_PASSWORD }}
@@ -123,13 +140,29 @@ jobs:
           "$signer" verify --verbose --print-certs "$apk" | tee dist/SIGNING-CERTIFICATE.txt
           actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/SIGNING-CERTIFICATE.txt | tr '[:upper:]' '[:lower:]')"
           [[ "$actual" == "${RV_CERT_SHA256,,}" ]] || { echo "::error::Signing certificate changed; APK will not be published."; exit 1; }
+          actual_id="$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          [[ "$actual_id" == sk.skycom.roadvision ]] || { echo "::error::Unexpected stable application ID"; exit 1; }
+      - name: Verify separate test APK
+        if: steps.signing.outputs.mode == 'test'
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          apk="dist/SKYCOM-Road-Vision-0.6.3-TEST-arm64.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" | tee dist/SIGNING-CERTIFICATE.txt
+          actual_id="$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+          [[ "$actual_id" == sk.skycom.roadvision.test ]] || { echo "::error::Unexpected test application ID"; exit 1; }
+          printf '%s\n' 'TEST application: sk.skycom.roadvision.test. Installs alongside the normal app. Ephemeral debug certificate; future test APKs may require uninstalling only the test app.' > dist/TEST-BUILD.txt
+      - name: Package licenses and checksums
+        run: |
+          set -euo pipefail
           cp app/src/main/assets/autovision/LICENSE.txt dist/AUTOVISION-LICENSE.txt
           cp app/src/main/assets/yolox-license.txt dist/YOLOX-LICENSE.txt
           cd dist
           sha256sum *.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: SKYCOM-Road-Vision-Android
+          name: ${{ steps.signing.outputs.artifact }}
           path: android/road-vision/dist/
           if-no-files-found: error
           retention-days: 30

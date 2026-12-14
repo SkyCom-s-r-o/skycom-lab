@@ -1,14 +1,24 @@
 plugins { id 'com.android.application' }
+def roadVisionTestBuild = providers.gradleProperty('roadVisionTestBuild').map { it.toBoolean() }.getOrElse(false)
 android {
     namespace 'sk.skycom.roadvision'
     compileSdk 35
     defaultConfig {
         applicationId 'sk.skycom.roadvision'
+        manifestPlaceholders = [roadVisionLabel: roadVisionTestBuild ? 'Road Vision TEST' : 'SKYCOM Road Vision']
         minSdk 29
         targetSdk 35
         versionCode 10
         versionName '0.6.3'
         ndk { abiFilters 'arm64-v8a' }
+    }
+    buildTypes {
+        debug {
+            if (roadVisionTestBuild) {
+                applicationIdSuffix '.test'
+                versionNameSuffix '-test'
+            }
+        }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     androidResources { noCompress += ['onnx'] }
