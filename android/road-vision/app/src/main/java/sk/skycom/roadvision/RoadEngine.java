@@ -10,8 +10,8 @@ final class RoadEngine implements AutoCloseable {
     private static final OrtEnvironment ENV=OrtEnvironment.getEnvironment();
     private Model lanes, signs;
     static final class Result {
-        final Bitmap image; final String status;
-        Result(Bitmap i,String s){image=i;status=s;}
+        final Bitmap image; final String status; final List<Box> vehicleBoxes,signBoxes;
+        Result(Bitmap i,String s,List<Box> v,List<Box> signs){image=i;status=s;vehicleBoxes=v;signBoxes=signs;}
     }
     private static final class Model implements AutoCloseable {
         final String path; OrtSession session; boolean nnapi; int width,height; String input,output; Map<Integer,String> labels=new HashMap<>();
@@ -57,7 +57,7 @@ final class RoadEngine implements AutoCloseable {
             TensorInfo info=(TensorInfo)next.session.getOutputInfo().get(next.output).getInfo();
             long[] shape=info.getShape();
             if(shape.length!=3||shape[0]!=1||shape[1]<5||shape[1]>512||shape[2]<=shape[1])throw new IllegalArgumentException("Expected YOLOv8/v11 detect [1,4+classes,N], no NMS");
-            if(next.labels.size()!=(int)shape[1]-4)throw new IllegalArgumentException("ONNX metadata must contain all class names.");
+            if(next.labels.size()!=(int)shape[1]-4||!java.util.stream.IntStream.range(0,(int)shape[1]-4).allMatch(next.labels::containsKey))throw new IllegalArgumentException("ONNX metadata must contain all class names.");
         }catch(Exception e){next.close();throw e;}
         if(signs!=null)signs.close();signs=next;
     }
@@ -103,12 +103,12 @@ final class RoadEngine implements AutoCloseable {
         for(int i=0;i<n;i++){int cls=0;float best=f.get(4*n+i);for(int j=1;j<classes;j++){float q=f.get((4+j)*n+i);if(q>best){best=q;cls=j;}}if(!Float.isFinite(best)||best<threshold)continue;float x=f.get(i),y=f.get(n+i),w=f.get(2*n+i),h=f.get(3*n+i);list.add(new Box(in.transform(x-w/2,y-h/2,x+w/2,y+h/2,b),best,m.labels.getOrDefault(cls,"class "+cls),Color.rgb(255,161,65)));}return list;
     }
     Result infer(Bitmap image,boolean road,boolean objects,boolean sign,float threshold)throws Exception{
-        Bitmap b=image.copy(Bitmap.Config.ARGB_8888,true);Canvas c=new Canvas(b);List<Box> boxes=new ArrayList<>();StringBuilder status=new StringBuilder();long begin=System.nanoTime();
-        if((road||objects)&&lanes!=null){long start=System.nanoTime();Input p=new Input(image,lanes,true);try(OrtSession.Result r=lanes.run(p.data)){if(road){mask(c,b,p,tensor(r,"drive_area_seg"),0x6020d992);mask(c,b,p,tensor(r,"lane_line_seg"),0xdcffcf56);}if(objects)boxes.addAll(vehicles(r,b,p,threshold));}status.append("YOLOP ").append((System.nanoTime()-start)/1000000).append(" ms · ").append(lanes.backend());}
-        if(sign&&signs!=null){long start=System.nanoTime();Input p=new Input(image,signs,false);try(OrtSession.Result r=signs.run(p.data)){boxes.addAll(signBoxes(signs,r,b,p,threshold));}status.append("\nZnačky ").append((System.nanoTime()-start)/1000000).append(" ms · ").append(signs.backend());}
+        Bitmap b=image.copy(Bitmap.Config.ARGB_8888,true);Canvas c=new Canvas(b);List<Box> boxes=new ArrayList<>(),vehicleDetections=new ArrayList<>(),signDetections=new ArrayList<>();StringBuilder status=new StringBuilder();long begin=System.nanoTime();
+        if((road||objects)&&lanes!=null){long start=System.nanoTime();Input p=new Input(image,lanes,true);try(OrtSession.Result r=lanes.run(p.data)){if(road){mask(c,b,p,tensor(r,"drive_area_seg"),0x6020d992);mask(c,b,p,tensor(r,"lane_line_seg"),0xdcffcf56);}if(objects){vehicleDetections=nms(vehicles(r,b,p,threshold));boxes.addAll(vehicleDetections);}}status.append("YOLOP ").append((System.nanoTime()-start)/1000000).append(" ms · ").append(lanes.backend());}
+        if(sign&&signs!=null){long start=System.nanoTime();Input p=new Input(image,signs,false);try(OrtSession.Result r=signs.run(p.data)){signDetections=nms(signBoxes(signs,r,b,p,threshold));boxes.addAll(signDetections);}status.append("\nZnačky ").append((System.nanoTime()-start)/1000000).append(" ms · ").append(signs.backend());}
         else if(sign)status.append("\nModel značiek nie je načítaný.");
-        drawBoxes(c,b,boxes);long ms=(System.nanoTime()-begin)/1000000;status.append("\nCelkom ").append(ms).append(" ms · ").append(String.format(Locale.US,"%.1f",1000.0/Math.max(1,ms))).append(" FPS inferencie (nie kamera)");
-        return new Result(b,status.toString());
+        drawBoxes(c,b,vehicleDetections);drawBoxes(c,b,signDetections);long ms=(System.nanoTime()-begin)/1000000;status.append("\nCelkom ").append(ms).append(" ms · ").append(String.format(Locale.US,"%.1f",1000.0/Math.max(1,ms))).append(" FPS inferencie (nie kamera)");
+        return new Result(b,status.toString(),vehicleDetections,signDetections);
     }
     public void close()throws Exception {if(lanes!=null)lanes.close();if(signs!=null)signs.close();}
 }
