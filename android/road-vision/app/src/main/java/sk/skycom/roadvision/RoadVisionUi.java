@@ -22,10 +22,12 @@ final class RoadVisionUi {
         MaterialButton b=new MaterialButton(c,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
         b.setText(label);b.setAllCaps(false);b.setMinHeight(dp(c,48));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(c,8),0,dp(c,8),0);b.setOnClickListener(action);return b;
     }
+    static MaterialButton primary(Context c,String label,View.OnClickListener action){MaterialButton b=new MaterialButton(c);b.setText(label);b.setAllCaps(false);b.setMinHeight(dp(c,48));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(c,8),0,dp(c,8),0);b.setOnClickListener(action);return b;}
     static MaterialButton segment(Context c,String label){MaterialButton b=button(c,label,null);b.setCheckable(true);b.setMaxLines(1);return b;}
-    static MaterialButton icon(Context c,int drawable,String label,View.OnClickListener action){
-        MaterialButton b=new MaterialButton(c,null,com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        b.setText("");b.setIconResource(drawable);b.setIconTint(ColorStateList.valueOf(onSurface(c)));b.setIconSize(dp(c,24));b.setIconPadding(0);b.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(0,0,0,0);b.setContentDescription(label);b.setTooltipText(label);b.setOnClickListener(action);return b;
+    static MaterialButton icon(Context c,int drawable,String label,View.OnClickListener action){return configureIcon(c,new MaterialButton(c,null,com.google.android.material.R.attr.materialButtonOutlinedStyle),drawable,label,action);}
+    static MaterialButton primaryIcon(Context c,int drawable,String label,View.OnClickListener action){return configureIcon(c,new MaterialButton(c),drawable,label,action);}
+    private static MaterialButton configureIcon(Context c,MaterialButton b,int drawable,String label,View.OnClickListener action){
+        b.setText("");b.setIconResource(drawable);b.setIconTint(b.getTextColors());b.setIconSize(dp(c,24));b.setIconPadding(0);b.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(0,0,0,0);b.setContentDescription(label);b.setTooltipText(label);b.setOnClickListener(action);return b;
     }
     static LinearLayout section(Context c,LinearLayout parent,String heading,String description){
         MaterialCardView card=new MaterialCardView(c);card.setRadius(dp(c,20));card.setCardElevation(0);card.setStrokeWidth(dp(c,1));card.setStrokeColor(color(c,com.google.android.material.R.attr.colorOutline,0xff888888));card.setCardBackgroundColor(surface(c));

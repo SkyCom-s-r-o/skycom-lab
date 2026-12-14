@@ -109,7 +109,7 @@ public final class MainActivity extends AppCompatActivity {
         });
         toolbar=new MaterialToolbar(this);toolbar.setTitle("SKYCOM Road Vision");toolbar.setSubtitle("0.6.3 QA8 · offline AI");root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
         sourceBar=row();sourceBar.setPadding(dp(12),0,dp(12),dp(4));
-        start=button("Kamera",v->requestCamera());photo=button("Foto",v->photoPicker.launch(new String[]{"image/*"}));video=button("Video",v->videoPicker.launch(new String[]{"video/*"}));
+        start=button("Kamera",v->requestCamera());photo=button("Foto",v->photoPicker.launch(new String[]{"image/*"}));video=RoadVisionUi.primary(this,"Video",v->videoPicker.launch(new String[]{"video/*"}));
         for(Button bt:new Button[]{start,photo,video})addWeighted(sourceBar,bt);
         stop=RoadVisionUi.icon(this,R.drawable.rv_close,"Zavrieť zdroj",v->{stopSource();setFullscreen(false);});sourceBar.addView(stop,new LinearLayout.LayoutParams(dp(48),dp(48)));root.addView(sourceBar);
 
@@ -127,7 +127,7 @@ public final class MainActivity extends AppCompatActivity {
         FrameLayout.LayoutParams top=new FrameLayout.LayoutParams(-1,-2,Gravity.TOP);FrameLayout.LayoutParams bottom=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
         displayStage.addView(fullStats,top);displayStage.addView(diagnosticBottom,bottom);
         displayStage.setOnClickListener(view->{if(!hasSource())return;if(fullscreenMode){controlsVisible=!controlsVisible;refreshMenuLayout();}else setFullscreen(true);});
-        displayStage.setContentDescription("Video · klepnutím zmeniť zobrazenie ovládania");
+        displayStage.setContentDescription("Video · klepnutím celá obrazovka alebo zobrazenie ovládania");
 
         playerActions=row();playerActions.setPadding(dp(8),dp(2),dp(8),dp(2));
         modeGroup=new MaterialButtonToggleGroup(this);modeGroup.setSingleSelection(true);modeGroup.setSelectionRequired(true);
@@ -195,7 +195,7 @@ public final class MainActivity extends AppCompatActivity {
         if(full){controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);controller.hide(WindowInsetsCompat.Type.systemBars());}
         else controller.show(WindowInsetsCompat.Type.systemBars());
         fullToggle.setIconResource(full?R.drawable.rv_fullscreen_exit:R.drawable.rv_fullscreen);
-        fullToggle.setContentDescription(full?"Ukončiť celú obrazovku":"Celá obrazovka");
+        fullToggle.setContentDescription(full?"Ukončiť celú obrazovku":"Celá obrazovka");fullToggle.setTooltipText(full?"Ukončiť celú obrazovku":"Celá obrazovka");
         refreshMenuLayout();ViewCompat.requestApplyInsets(root);
     }
     void setDisplayMode(int mode){
@@ -293,8 +293,10 @@ public final class MainActivity extends AppCompatActivity {
         if(backendState!=null){String report=backendReport();if(!report.contentEquals(backendState.getText()))backendState.setText(report);}
         if(fullStats==null||!diagnostics)return;
         android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);
-        String top=(replay?"VIDEO":live?"KAMERA":"FOTO")+" · "+(displayMode==2?"RAW":schematic?"2D":"AI")+" · "+String.format(Locale.US,"%.1f FPS AI",renderedFps)+" · "+BACKENDS[accelerator]+" (voľba)"+(loading?" · načítavam":"")+(pm==null?"":" · thermal "+pm.getCurrentThermalStatus());
-        String bottom="Prahy "+thresholdPercent(0)+"/"+thresholdPercent(1)+"/"+thresholdPercent(2)+" % · "+captureLongEdge+" px"+(cameraProblem.isEmpty()?"":" · "+cameraProblem)+"\n"+(lastMetrics.isEmpty()?"Čakám na AI výsledok":lastMetrics);
+        boolean rawReplay=replay&&displayMode==2;
+        String top=(replay?"VIDEO":live?"KAMERA":"FOTO")+" · "+(displayMode==2?"RAW":schematic?"2D":"AI")+" · "+(rawReplay?"AI pozastavená":String.format(Locale.US,"%.1f FPS AI",renderedFps))+" · "+BACKENDS[accelerator]+" (voľba)"+(loading?" · načítavam":"")+(pm==null?"":" · thermal "+pm.getCurrentThermalStatus());
+        if(replay)top+="\n"+player.diagnosticPosition(rawReplay);
+        String bottom="Prahy "+thresholdPercent(0)+"/"+thresholdPercent(1)+"/"+thresholdPercent(2)+" % · "+captureLongEdge+" px"+(cameraProblem.isEmpty()?"":" · "+cameraProblem)+"\n"+(rawReplay?"RAW prehrávanie bez AI analýzy":lastMetrics.isEmpty()?"Čakám na AI výsledok":lastMetrics);
         if(!top.contentEquals(fullStats.getText()))fullStats.setText(top);if(!bottom.contentEquals(diagnosticBottom.getText()))diagnosticBottom.setText(bottom);
     }
     interface Change{void set(boolean v);}

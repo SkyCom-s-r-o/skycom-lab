@@ -46,12 +46,12 @@ final class VideoReplay {
         timeline.addOnChangeListener((slider,value,user)->{if(user){clock.setText(time((long)(duration*value/1000f))+" / "+time(duration));if(!dragging)seek((long)(duration*value/1000f));}});
         LinearLayout row=new LinearLayout(c);row.setGravity(Gravity.CENTER_VERTICAL);
         back=RoadVisionUi.icon(c,R.drawable.rv_rewind,"Späť 10 sekúnd",v->seek(position()-10000));forward=RoadVisionUi.icon(c,R.drawable.rv_forward,"Dopredu 10 sekúnd",v->seek(position()+10000));
-        play=RoadVisionUi.icon(c,R.drawable.rv_play,"Prehrať",v->toggle());stop=RoadVisionUi.icon(c,R.drawable.rv_stop,"Zastaviť a vrátiť na začiatok",v->stopPlayback());
+        play=RoadVisionUi.primaryIcon(c,R.drawable.rv_play,"Prehrať",v->toggle());stop=RoadVisionUi.icon(c,R.drawable.rv_stop,"Zastaviť a vrátiť na začiatok",v->stopPlayback());
         speed=RoadVisionUi.button(c,"1×",v->chooseSpeed());speed.setContentDescription("Rýchlosť prehrávania");
         for(MaterialButton button:new MaterialButton[]{back,play,forward,stop,speed}){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,RoadVisionUi.dp(c,48),1);p.setMargins(RoadVisionUi.dp(c,2),0,RoadVisionUi.dp(c,2),0);row.addView(button,p);}
         controls.addView(clock);controls.addView(timeline,new LinearLayout.LayoutParams(-1,RoadVisionUi.dp(c,40)));controls.addView(row);controls.addView(aiTime);controls.setVisibility(View.GONE);enableControls(false);
     }
-    void setDiagnostics(boolean enabled){diagnostics=enabled;aiTime.setVisibility(enabled?View.VISIBLE:View.GONE);}
+    void setDiagnostics(boolean enabled){diagnostics=enabled;aiTime.setVisibility(View.GONE); /* timestamps are displayed in the optional stage overlay */}
     private void enableControls(boolean value){for(MaterialButton b:new MaterialButton[]{back,play,forward,stop,speed})b.setEnabled(value);timeline.setEnabled(value);}
     private void updateClock(long ms){clock.setText(time(ms)+" / "+time(duration));timeline.setValue(duration>0?Math.max(0,Math.min(1000,ms*1000f/duration)):0);}
     private void updatePlayIcon(){play.setIconResource(wantPlay?R.drawable.rv_pause:R.drawable.rv_play);play.setContentDescription(wantPlay?"Pozastaviť":"Prehrať");}
@@ -77,7 +77,8 @@ final class VideoReplay {
     private void chooseSpeed(){int selected=3;for(int i=0;i<RATES.length;i++)if(RATES[i]==rate)selected=i;new MaterialAlertDialogBuilder(context).setTitle("Rýchlosť prehrávania").setSingleChoiceItems(SPEED_LABELS,selected,(d,w)->{rate=RATES[w];speed.setText(SPEED_LABELS[w]);applyRate();d.dismiss();}).setNegativeButton("Zavrieť",null).show();}
     private void applyRate(){if(!prepared||media==null)return;try{if(!playing())return;media.setPlaybackParams(new PlaybackParams().setSpeed(rate).setPitch(1f));}catch(Exception e){Toast.makeText(context,"Rýchlosť nepodporovaná dekodérom",Toast.LENGTH_SHORT).show();}}
     Bitmap capture(int maxEdge,boolean force){if(!ready()||videoW<=0||videoH<=0||!texture.isAvailable()||(!force&&capturedSerial==frameSerial))return null;int[] size=ReplayPolicy.fit(videoW,videoH,maxEdge);Bitmap b=texture.getBitmap(size[0],size[1]);if(b!=null)capturedSerial=frameSerial;return b;}
-    void setAnalyzed(long ms){analyzed=ms;if(diagnostics)aiTime.setText("AI "+time(ms)+" · RAW "+time(position()));}
+    void setAnalyzed(long ms){analyzed=ms;}
+    String diagnosticPosition(boolean raw){return "Video "+time(position())+" / "+time(duration)+(raw?"":analyzed<0?" · AI čaká":" · AI snímka "+time(analyzed));}
     private void releaseMedia(){prepared=false;hasFrame=false;seeking=false;queuedSeek=-1;if(media!=null){media.release();media=null;}if(surface!=null){surface.release();surface=null;}enableControls(false);}
     void close(){handler.removeCallbacks(tick);source=null;frameSerial=0;capturedSerial=-1;lastClockUpdate=0;restorePosition=0;releaseMedia();duration=0;videoW=0;videoH=0;ended=false;dragging=false;wantPlay=false;analyzed=-1;texture.setVisibility(View.GONE);controls.setVisibility(View.GONE);}
     static String time(long ms){return ReplayPolicy.time(ms);}
