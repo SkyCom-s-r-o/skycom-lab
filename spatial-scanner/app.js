@@ -106,8 +106,8 @@ function sample(frame,pose,t){
 function loop(t,frame){
  if(!renderer)return;
  if(session&&frame){
-  const pose=refSpace?frame.getViewerPose(refSpace):null;
-  if(!pose){arStatus('Tracking dočasne nedostupný.');}
+  let pose=null;try{pose=refSpace?frame.getViewerPose(refSpace):null}catch(e){lastError='Tracking: '+String(e?.message||e)}
+  if(!pose){arStatus(lastError.startsWith('Tracking:')?lastError:'Tracking dočasne nedostupný.');}
   else if(pose.emulatedPosition){arStatus('Poloha je emulovaná; nepridávam body.');}
   else if(scanning&&t-lastSample>=Number($('interval').value)){
    lastSample=t;
@@ -137,11 +137,11 @@ async function start(){
   });
   if(s.depthUsage&&s.depthUsage!=='cpu-optimized')throw Error('XR neposkytlo CPU hĺbkové dáta.');
   if(!s.domOverlayState)throw Error('XR DOM overlay nie je dostupné.');
-  session=s;resetScan();controls.enabled=false;renderer.xr.enabled=true;scene.background=null;grid.visible=false;axes.visible=false;pathLine.visible=false;$('arOverlay').classList.add('active');
+  session=s;s.addEventListener('end',()=>queueMicrotask(()=>onFinished(s)),{once:true});resetScan();controls.enabled=false;renderer.xr.enabled=true;scene.background=null;grid.visible=false;axes.visible=false;pathLine.visible=false;$('arOverlay').classList.add('active');
   await renderer.xr.setSession(s);
+  if(session!==s)throw Error('AR relácia bola ukončená počas inicializácie.');
   refSpace=renderer.xr.getReferenceSpace();if(!refSpace)throw Error('Chýba lokálny referenčný priestor.');
   resetHandler=()=>{scanning=false;finishReason='Súradnicový priestor XR sa zresetoval. Sken bol ukončený, aby sa nezmiešali nekompatibilné body.';lastError=finishReason;s.end().catch(()=>{})};refSpace.addEventListener('reset',resetHandler);
-  s.addEventListener('end',()=>onFinished(s),{once:true});
   starting=false;scanning=true;lastSample=-Infinity;arStatus('Čakám na prvé hĺbkové dáta…');buttons();diag();
  }catch(e){
   lastError=String(e?.name||'Error')+': '+String(e?.message||e);finishReason='AR sken sa nepodarilo spustiť: '+lastError;
