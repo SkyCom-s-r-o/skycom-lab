@@ -20,6 +20,7 @@ final class RoadEngine implements AutoCloseable {
     private VehicleClassifier classifier;
     private final TemporalObjectTracker lightTracker=new TemporalObjectTracker(),objectTracker=new TemporalObjectTracker(),signTracker=new TemporalObjectTracker();
     private final RecentSigns recentSigns=new RecentSigns();
+    private final SpeedSignVerifier speedVerifier=new SpeedSignVerifier();
     private final Map<Long,TrafficLightClassifier.Stability> lightColors=new HashMap<>();
     private int trackedWidth=-1,trackedHeight=-1;
     private void resetTracking(){lightTracker.clear();objectTracker.clear();signTracker.clear();recentSigns.clear();lightColors.clear();trackedWidth=-1;trackedHeight=-1;}
@@ -303,19 +304,38 @@ final class RoadEngine implements AutoCloseable {
         List<Box> uncertainSigns=new ArrayList<>();
         if(sign){
             List<Box> verified=new ArrayList<>();
+            long ocrStart=android.os.SystemClock.elapsedRealtime(),ocrDeadline=ocrStart+100;
+            int attempts=0,agreed=0,corrected=0,uncertain=0,stopRejected=0;
+            StringBuilder speedEvidence=new StringBuilder();
+            // Larger crops first; at most two attempts and a shared 100 ms wait budget.
+            signDetections.sort((x,y)->Float.compare(y.rect.width()*y.rect.height(),x.rect.width()*x.rect.height()));
             for(Box candidate:signDetections){
-                if(supportsStop(image,candidate))verified.add(candidate);
-                else if(candidate.score>=signThreshold)uncertainSigns.add(new Box(candidate.rect,candidate.score,"Značka · neurčená",Color.rgb(255,161,65)));
+                SignCatalog symbol=SignCatalog.of(candidate.name);
+                if(SpeedSignRules.speedKind(symbol.kind)){
+                    if(candidate.score<signThreshold)continue;
+                    int read=-1;if(attempts<2&&android.os.SystemClock.elapsedRealtime()<ocrDeadline){attempts++;read=speedVerifier.read(image,candidate.rect,ocrDeadline);}
+                    String label=SpeedSignRules.verifiedLabel(symbol,read,temporalSigns);
+                    if(speedEvidence.length()<90)speedEvidence.append(" ").append(symbol.speed).append("→").append(read<0?"?":read);
+                    if(label!=null){
+                        if(read==symbol.speed)agreed++;else{corrected++;recentSigns.clearSpeeds();}
+                        verified.add(new Box(candidate.rect,candidate.score,label,candidate.color));
+                    }else{
+                        uncertain++;recentSigns.clearSpeeds();
+                        uncertainSigns.add(new Box(candidate.rect,candidate.score,"Rýchlosť · neurčená",candidate.color));
+                    }
+                }else if(supportsStop(image,candidate))verified.add(candidate);
+                else if(candidate.score>=signThreshold){stopRejected++;uncertainSigns.add(new Box(candidate.rect,candidate.score,"Značka · neurčená",Color.rgb(255,161,65)));}
             }
             signDetections=stabilizeSigns(verified,signThreshold,trackingTime,temporalSigns);
             // A retained STOP must still have red-field evidence at its last position.
-            signDetections.removeIf(box->box.retained&&!supportsStop(image,box));
-            status.append("\nZnačky: ").append(signs==null?"COCO (iba STOP)":"špecializovaný ONNX").append(" · ").append(signDetections.size()).append(" potvrdené · ").append(uncertainSigns.size()).append(" STOP nepotvrdené");
+            signDetections.removeIf(box->box.retained&&(SpeedSignRules.speedKind(SignCatalog.of(box.name).kind)||!supportsStop(image,box)));
+            status.append("\nZnačky: ").append(signs==null?"COCO (iba STOP)":"špecializovaný ONNX").append(" · ").append(signDetections.size()).append(" potvrdené · ").append(stopRejected).append(" STOP nepotvrdené");
+            if(attempts>0||uncertain>0)status.append("\nOCR limit: ").append(agreed).append(" zhoda / ").append(corrected).append(" návrh opravy / ").append(uncertain).append(" neisté · ").append(android.os.SystemClock.elapsedRealtime()-ocrStart).append(" ms · model→OCR").append(speedEvidence);
         }else{signTracker.clear();recentSigns.clear();}
         if(lights){long lightStart=System.nanoTime();if(detailLights&&coco!=null){long detailStart=System.nanoTime();int cropH=Math.max(1,Math.round(image.getHeight()*.65f));Bitmap crop=Bitmap.createBitmap(image,0,0,image.getWidth(),cropH);try{List<Box> extra=cocoBoxes(coco,crop,objectRetention,lightRetention,signThreshold,false,true,false);lightDetections.addAll(extra);lightDetections=nms(lightDetections);status.append("\nDetail semaforov ").append((System.nanoTime()-detailStart)/1000000).append(" ms");}finally{if(crop!=image)crop.recycle();}}lightDetections=classifyLights(image,lightDetections,lightThreshold,trackingTime);long heldLights=lightDetections.stream().filter(x->x.retained).count();status.append("\nSemafory: ").append(lightDetections.size()-heldLights).append(" detegované / ").append(heldLights).append(" sledované · farba (heuristika) ").append((System.nanoTime()-lightStart)/1000000).append(" ms");}else{lightTracker.clear();lightColors.clear();}
         drawBoxes(c,b,identify(image,generic,identify),schematic);drawBoxes(c,b,signDetections,schematic);drawBoxes(c,b,uncertainSigns,schematic);drawBoxes(c,b,lightDetections,schematic);if(schematic&&sign)new SignPainter().strip(c,b,recentSigns.current(trackingTime),trackingTime);long ms=(System.nanoTime()-begin)/1000000;status.append("\nCelkom ").append(ms).append(" ms · ").append(String.format(Locale.US,"%.1f",1000.0/Math.max(1,ms))).append(" FPS inferencie (nie kamera)");
         List<Box> freshSigns=new ArrayList<>();for(Box box:signDetections)if(!box.retained)freshSigns.add(box);return new Result(b,status.toString(),vehicleDetections,freshSigns);
         }catch(Exception|LinkageError failure){b.recycle();throw failure;}finally{if(objectFuture!=null)try{objectFuture.join();}catch(java.util.concurrent.CompletionException ignored){}}
     }
-    public void close()throws Exception {objectWorker.shutdown();if(lanes!=null)lanes.close();if(signs!=null)signs.close();if(coco!=null)coco.close();if(classifier!=null)classifier.close();}
+    public void close()throws Exception {objectWorker.shutdown();speedVerifier.close();if(lanes!=null)lanes.close();if(signs!=null)signs.close();if(coco!=null)coco.close();if(classifier!=null)classifier.close();}
 }
