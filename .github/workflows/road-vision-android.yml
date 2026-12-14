@@ -49,12 +49,12 @@ jobs:
           print('YOLOP smoke test passed; zero tensor is a CI test only.')
           PY
       - name: Assemble debug APK
-        run: gradle --no-daemon :app:assembleDebug
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Verify signed APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/SKYCOM-Road-Vision-0.1.0-arm64.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/SKYCOM-Road-Vision-0.1.0-arm64.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/SKYCOM-Road-Vision-0.2.0-arm64.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/SKYCOM-Road-Vision-0.2.0-arm64.apk
           cd dist
           sha256sum *.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
