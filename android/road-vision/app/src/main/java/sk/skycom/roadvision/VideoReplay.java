@@ -66,11 +66,11 @@ final class VideoReplay {
     boolean playing(){try{return media!=null&&prepared&&media.isPlaying();}catch(IllegalStateException e){return false;}}
     long position(){try{return prepared&&media!=null?media.getCurrentPosition():0;}catch(IllegalStateException e){return 0;}}
     void toggle(){if(!prepared||media==null)return;try{if(playing()){wantPlay=false;media.pause();play.setText("▶");invalidate.run();}else{wantPlay=true;if(ended){seek(0);}else{media.start();applyRate();}play.setText("Ⅱ");}}catch(Exception e){error.accept("Prehrávanie: "+e.getMessage());}}
-    void seek(long value){if(!prepared||media==null)return;try{seeking=true;hasFrame=false;analyzed=-1;aiTime.setText("AI: čakám po posune");invalidate.run();media.seekTo(Math.max(0,Math.min(Math.max(0,duration-1),value)),MediaPlayer.SEEK_CLOSEST);}catch(Exception e){seeking=false;error.accept("Posun: "+e.getMessage());}}
+    void seek(long value){if(!prepared||media==null)return;try{seeking=true;hasFrame=false;analyzed=-1;aiTime.setText("AI: čakám po posune");invalidate.run();media.seekTo(ReplayPolicy.clampSeek(value,duration),MediaPlayer.SEEK_CLOSEST);}catch(Exception e){seeking=false;error.accept("Posun: "+e.getMessage());}}
     private void applyRate(){if(!prepared||media==null)return;try{boolean wasPlaying=playing();if(!wasPlaying)return;media.setPlaybackParams(new PlaybackParams().setSpeed(rate).setPitch(1f));}catch(Exception e){aiTime.setText("Rýchlosť nepodporovaná dekodérom");}}
-    Bitmap capture(int maxEdge){if(!ready()||videoW<=0||videoH<=0||!texture.isAvailable())return null;float scale=Math.min(1f,maxEdge/(float)Math.max(videoW,videoH));return texture.getBitmap(Math.max(1,Math.round(videoW*scale)),Math.max(1,Math.round(videoH*scale)));}
+    Bitmap capture(int maxEdge){if(!ready()||videoW<=0||videoH<=0||!texture.isAvailable())return null;int[] size=ReplayPolicy.fit(videoW,videoH,maxEdge);return texture.getBitmap(size[0],size[1]);}
     void setAnalyzed(long ms){analyzed=ms;aiTime.setText("AI snímka "+time(ms)+" · RAW "+time(position())+" (môže mať oneskorenie)");}
     private void releaseMedia(){prepared=false;hasFrame=false;seeking=false;if(media!=null){media.release();media=null;}if(surface!=null){surface.release();surface=null;}}
     void close(){handler.removeCallbacks(tick);source=null;releaseMedia();duration=0;videoW=0;videoH=0;ended=false;dragging=false;wantPlay=false;analyzed=-1;texture.setVisibility(View.GONE);controls.setVisibility(View.GONE);}
-    static String time(long ms){long s=Math.max(0,ms)/1000;return String.format(Locale.ROOT,"%02d:%02d:%02d",s/3600,(s/60)%60,s%60);}
+    static String time(long ms){return ReplayPolicy.time(ms);}
 }
