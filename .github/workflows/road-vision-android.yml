@@ -118,7 +118,7 @@ jobs:
           printf '%s' "$RV_KEYSTORE" | base64 --decode > "$keyfile"
           mkdir -p dist
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          apk="dist/SKYCOM-Road-Vision-0.6.2-arm64.apk"
+          apk="dist/SKYCOM-Road-Vision-0.6.3-arm64.apk"
           "$signer" sign --ks "$keyfile" --ks-type PKCS12 --ks-key-alias roadvision --ks-pass env:RV_PASSWORD --key-pass env:RV_PASSWORD --out "$apk" app/build/outputs/apk/debug/app-debug.apk
           "$signer" verify --verbose --print-certs "$apk" | tee dist/SIGNING-CERTIFICATE.txt
           actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/SIGNING-CERTIFICATE.txt | tr '[:upper:]' '[:lower:]')"

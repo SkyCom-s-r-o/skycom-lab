@@ -10,7 +10,7 @@ final class RoadEngine implements AutoCloseable {
     private static final OrtEnvironment ENV=OrtEnvironment.getEnvironment();
     private volatile Model lanes, signs, coco;
     private static volatile String nativeDir="";
-    void configureNativeLibraries(String dir){nativeDir=dir==null?"":dir;}
+    void configureNativeLibraries(String dir){nativeDir=dir==null?"":dir;if(nativeDir.isEmpty())return;try{String old=android.system.Os.getenv("ADSP_LIBRARY_PATH");String paths=nativeDir+";/vendor/lib/rfsa/adsp;/odm/lib/rfsa/adsp;/system/lib/rfsa/adsp;/system/vendor/lib/rfsa/adsp;/dsp";if(old!=null&&!old.isEmpty()&&!old.startsWith(nativeDir+";"))paths+=";"+old;android.system.Os.setenv("ADSP_LIBRARY_PATH",paths,true);android.util.Log.i("RoadVision","DSP library directory: "+nativeDir+"; HTP v79 stub="+new java.io.File(nativeDir,"libQnnHtpV79Stub.so").isFile()+"; skel="+new java.io.File(nativeDir,"libQnnHtpV79Skel.so").isFile());}catch(Exception ex){android.util.Log.w("RoadVision","DSP library path setup failed",ex);}}
     String backendReport(){Model l=lanes,c=coco,s=signs;return "YOLOP: "+(l==null?"nenačítaný":l.backend())+"\nYOLOX: "+(c==null?"nenačítaný":c.backend())+"\nZnačky: "+(s==null?"iba STOP / COCO":s.backend());}
     private final java.util.concurrent.ExecutorService objectWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final class TimedBoxes {final List<Box> boxes;final long ms;TimedBoxes(List<Box> b,long t){boxes=b;ms=t;}}
@@ -23,7 +23,7 @@ final class RoadEngine implements AutoCloseable {
         Result(Bitmap i,String s,List<Box> v,List<Box> signs){image=i;status=s;vehicleBoxes=v;signBoxes=signs;}
     }
     private static final class Model implements AutoCloseable {
-        final String path; OrtSession session; volatile int accelerator; int profileRuns=0; volatile String evidence=""; Bitmap inputBitmap; int[] pixels; FloatBuffer inputBuffer; int width,height; String input,output; Map<Integer,String> labels=new HashMap<>();
+        final String path; OrtSession session; volatile int accelerator; int profileRuns=0; volatile boolean cpuOnly=false; volatile String evidence=""; Bitmap inputBitmap; int[] pixels; FloatBuffer inputBuffer; int width,height; String input,output; Map<Integer,String> labels=new HashMap<>();
         Model(String p,int accelerated)throws Exception {path=p;open(accelerated);}
         void open(int accelerated)throws Exception {
             if(session!=null){session.close();session=null;}
@@ -33,7 +33,7 @@ final class RoadEngine implements AutoCloseable {
                 if(accelerated==1){java.io.File lib=new java.io.File(nativeDir,"libQnnHtp.so");options.addQnn(Map.of("backend_path",lib.isFile()?lib.getAbsolutePath():"libQnnHtp.so","enable_htp_fp16_precision","1","htp_performance_mode","balanced"));}
                 if(accelerated==2)options.addNnapi();
                 if(accelerated!=0)options.enableProfiling(path+".ortprofile");
-                session=ENV.createSession(path,options);accelerator=accelerated;profileRuns=0;evidence=accelerated==0?"":" · čakám na profil";
+                session=ENV.createSession(path,options);accelerator=accelerated;cpuOnly=accelerated==0;profileRuns=0;evidence=accelerated==0?"":" · čakám na profil";
             }catch(Exception|LinkageError e){if(accelerated!=0){android.util.Log.w("RoadVision","Accelerator init failed; CPU fallback",e);open(0);evidence=" · fallback: "+errorText(e);return;}throw e;}
             try{
                 input=session.getInputNames().iterator().next();
@@ -49,8 +49,8 @@ final class RoadEngine implements AutoCloseable {
             }catch(Exception e){session.close();session=null;throw e;}
         }
         static String errorText(Throwable e){String msg=e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage());return msg.length()>240?msg.substring(0,240):msg;}
-        String backend(){return (accelerator==1?"QNN HTP požadované":accelerator==2?"NNAPI požadované":"ARM64 CPU · 3 vlákna")+evidence;}
-        void profile(){if(accelerator==0||++profileRuns!=8)return;try{String file=session.endProfiling();org.json.JSONArray events=new org.json.JSONArray(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(file)),java.nio.charset.StandardCharsets.UTF_8));Map<String,Integer> counts=new TreeMap<>();for(int i=0;i<events.length();i++){org.json.JSONObject event=events.optJSONObject(i);if(event==null||!"Node".equals(event.optString("cat")))continue;org.json.JSONObject a=event.optJSONObject("args");if(a==null)continue;String provider=a.optString("provider");if(!provider.isEmpty())counts.merge(provider,1,Integer::sum);}boolean qnn=counts.keySet().stream().anyMatch(x->x.toLowerCase(Locale.ROOT).contains("qnn"));boolean nn=counts.keySet().stream().anyMatch(x->x.toLowerCase(Locale.ROOT).contains("nnapi"));evidence=" · "+(counts.isEmpty()?"EP nepotvrdený":((accelerator==1&&!qnn||accelerator==2&&!nn)?"bez potvrdeného akcelerátora · ":"")+counts.toString());android.util.Log.i("RoadVision",path+evidence);new java.io.File(file).delete();}catch(Exception ex){evidence=" · profil nedostupný";}}
+        String backend(){return (cpuOnly?"ARM64 CPU · 3 vlákna":accelerator==1?"QNN HTP":accelerator==2?"NNAPI":"CPU")+evidence;}
+        void profile(){if(accelerator==0||++profileRuns!=8)return;try{String file=session.endProfiling();org.json.JSONArray events=new org.json.JSONArray(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(file)),java.nio.charset.StandardCharsets.UTF_8));Map<String,Integer> counts=new TreeMap<>();for(int i=0;i<events.length();i++){org.json.JSONObject event=events.optJSONObject(i);if(event==null||!"Node".equals(event.optString("cat")))continue;org.json.JSONObject a=event.optJSONObject("args");if(a==null)continue;String provider=a.optString("provider");if(!provider.isEmpty())counts.merge(provider,1,Integer::sum);}boolean qnn=counts.keySet().stream().anyMatch(x->x.toLowerCase(Locale.ROOT).contains("qnn"));boolean nn=counts.keySet().stream().anyMatch(x->x.toLowerCase(Locale.ROOT).contains("nnapi"));cpuOnly=!counts.isEmpty()&&counts.keySet().stream().allMatch(x->x.equals("CPUExecutionProvider"));evidence=" · "+(counts.isEmpty()?"EP nepotvrdený":(cpuOnly?"nulový offload · ":((accelerator==1&&!qnn||accelerator==2&&!nn)?"bez potvrdeného akcelerátora · ":""))+counts.toString());android.util.Log.i("RoadVision",path+evidence);new java.io.File(file).delete();}catch(Exception ex){evidence=" · profil nedostupný";}}
         OrtSession.Result run(FloatBuffer data)throws Exception {
             try(OnnxTensor t=OnnxTensor.createTensor(ENV,data,new long[]{1,3,height,width})){
                 try{OrtSession.Result result=session.run(Collections.singletonMap(input,t));profile();return result;}
@@ -186,7 +186,7 @@ final class RoadEngine implements AutoCloseable {
         Bitmap b=schematic?Bitmap.createBitmap(image.getWidth(),image.getHeight(),Bitmap.Config.ARGB_8888):image.copy(Bitmap.Config.ARGB_8888,true);Canvas c=new Canvas(b);if(schematic)c.drawColor(0xff111923);List<Box> boxes=new ArrayList<>(),vehicleDetections=new ArrayList<>(),signDetections=new ArrayList<>();StringBuilder status=new StringBuilder();
         boolean useCoco=coco!=null&&(objects||(sign&&signs==null));boolean useLane=(road||(objects&&coco==null))&&lanes!=null;
         java.util.concurrent.CompletableFuture<TimedBoxes> objectFuture=null;
-        if(useLane&&useCoco&&lanes.accelerator==0&&coco.accelerator==0){objectFuture=java.util.concurrent.CompletableFuture.supplyAsync(()->{long st=System.nanoTime();try{return new TimedBoxes(cocoBoxes(coco,image,threshold),(System.nanoTime()-st)/1000000);}catch(Exception ex){throw new java.util.concurrent.CompletionException(ex);}},objectWorker);}
+        if(useLane&&useCoco&&lanes.cpuOnly&&coco.cpuOnly){objectFuture=java.util.concurrent.CompletableFuture.supplyAsync(()->{long st=System.nanoTime();try{return new TimedBoxes(cocoBoxes(coco,image,threshold),(System.nanoTime()-st)/1000000);}catch(Exception ex){throw new java.util.concurrent.CompletionException(ex);}},objectWorker);}
         try{
         if(useLane){long start=System.nanoTime();Input p=new Input(image,lanes,true);try(OrtSession.Result r=lanes.run(p.data)){if(road){mask(c,b,p,tensor(r,"drive_area_seg"),schematic?0xff344453:0x5020d992);mask(c,b,p,tensor(r,"lane_line_seg"),schematic?0xffd5e0ed:0xdcffcf56);}if(objects&&coco==null){vehicleDetections=nms(vehicles(r,b,p,threshold));boxes.addAll(vehicleDetections);}}status.append("YOLOP ").append((System.nanoTime()-start)/1000000).append(" ms · ").append(lanes.backend());}
         List<Box> generic=new ArrayList<>();if(useCoco){long st=System.nanoTime();TimedBoxes detected=objectFuture==null?new TimedBoxes(cocoBoxes(coco,image,threshold),(System.nanoTime()-st)/1000000):objectFuture.get();for(Box x:detected.boxes){if(x.name.equals("STOP")){if(sign&&signs==null)signDetections.add(x);}else if(objects){generic.add(x);if(vehicle(x))vehicleDetections.add(x);}}status.append("\nYOLOX ").append(detected.ms).append(" ms · ").append(coco.backend());if(objectFuture!=null)status.append(" · paralelne s YOLOP");}

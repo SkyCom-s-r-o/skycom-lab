@@ -62,3 +62,8 @@ GitHub Actions no longer publishes a transiently signed debug APK. It re-signs t
 ### One-time setup (Windows PowerShell)
 
 Install JDK 17 and GitHub CLI, authenticate with `gh auth login`, then from the repository root run `powershell -ExecutionPolicy Bypass -File android/road-vision/scripts/setup-signing.ps1`. The script stores the key outside the repo under your user profile, refuses to replace an existing pinned fingerprint with a different certificate, uploads the encrypted GitHub Actions secrets and sets the public certificate fingerprint. Back up the key and password securely. Trigger the workflow with `gh workflow run road-vision-android.yml --repo SkyCom-s-r-o/skycom-lab --ref main`.
+
+
+## v0.6.3 — DSP access and truthful backend reporting
+
+Adds optional Android native library declarations for libcdsprpc.so and libOpenCL.so and configures ADSP_LIBRARY_PATH before QNN session creation, retaining extracted JNI packaging. Logs whether v79 stub/skel files exist. A profile containing only CPU events is explicitly displayed as CPU / zero offload; concurrent CPU inference is permitted for CPU-only profiles. Backend status refreshes as frames arrive. Existing ONNX models and dependency versions are unchanged to isolate the manifest/path changes. Related upstream reports: https://github.com/microsoft/onnxruntime/issues/31353 and https://github.com/onnxruntime/onnxruntime-qnn/issues/715. These changes do not guarantee HTP operation on Galaxy S25 Ultra; collect Logcat and repeat profiling. Stable signing remains mandatory.
