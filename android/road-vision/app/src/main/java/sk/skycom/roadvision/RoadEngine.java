@@ -249,14 +249,21 @@ final class RoadEngine implements AutoCloseable {
                 if(human){float rad=Math.min(w*.24f,h*.14f);c.drawCircle(cx,r.top+rad,rad,p);c.drawRoundRect(cx-w*.22f,r.top+h*.3f,cx+w*.22f,r.bottom-h*.3f,rad,rad,p);p.setStrokeWidth(Math.max(2,w*.13f));c.drawLine(cx-w*.08f,r.bottom-h*.33f,cx-w*.2f,r.bottom,p);c.drawLine(cx+w*.08f,r.bottom-h*.33f,cx+w*.2f,r.bottom,p);}
                 else if(bike){p.setStyle(Paint.Style.STROKE);c.drawOval(new RectF(r.left,r.bottom-h*.35f,r.left+w*.38f,r.bottom),p);c.drawOval(new RectF(r.right-w*.38f,r.bottom-h*.35f,r.right,r.bottom),p);c.drawLine(r.left+w*.2f,r.bottom-h*.17f,cx,r.top+h*.25f,p);c.drawLine(cx,r.top+h*.25f,r.right-w*.2f,r.bottom-h*.17f,p);}
                 else if(signal){drawTrafficLight(c,b,r,x.light,fs,p);}
-                else if(sign){SignCatalog symbol=SignCatalog.of(x.name);if(symbol.kind==SignCatalog.Kind.TEXT)c.drawRoundRect(r,Math.min(w,h)*.15f,Math.min(w,h)*.15f,p);}
+                else if(sign){/* drawn below as a sign face and decorative post */}
                 else{p.setColor(0xff536879);c.drawRoundRect(r,w*.14f,w*.14f,p);p.setColor(0xff9bb0c0);c.drawRoundRect(new RectF(r.left+w*.15f,r.top+h*.12f,r.right-w*.15f,r.top+h*.47f),w*.08f,w*.08f,p);p.setColor(0xffe6edf2);c.drawRoundRect(new RectF(r.left+w*.12f,r.bottom-h*.21f,r.left+w*.3f,r.bottom-h*.1f),2,2,p);c.drawRoundRect(new RectF(r.right-w*.3f,r.bottom-h*.21f,r.right-w*.12f,r.bottom-h*.1f),2,2,p);}
             }else{
                 p.setStyle(Paint.Style.STROKE);float k=Math.min(w,h)*.25f;c.drawLine(r.left,r.top,r.left+k,r.top,p);c.drawLine(r.left,r.top,r.left,r.top+k,p);c.drawLine(r.right,r.top,r.right-k,r.top,p);c.drawLine(r.right,r.top,r.right,r.top+k,p);c.drawLine(r.left,r.bottom,r.left+k,r.bottom,p);c.drawLine(r.left,r.bottom,r.left,r.bottom-k,p);c.drawLine(r.right,r.bottom,r.right-k,r.bottom,p);c.drawLine(r.right,r.bottom,r.right,r.bottom-k,p);
             }
             SignCatalog symbol=sign?SignCatalog.of(x.name):null;
-            if(symbol!=null&&symbol.kind!=SignCatalog.Kind.TEXT){float size=Math.min(b.getWidth()*.18f,Math.max(fs*1.9f,Math.min(w,h)));float sx=clamp(cx-size/2,0,b.getWidth()-size),sy=clamp(schematic?cy-size/2:r.top-size-fs*.15f,0,b.getHeight()-size);int layer=x.retained?c.saveLayerAlpha(sx,sy,sx+size,sy+size,150):-1;signPainter.draw(c,symbol,sx,sy,size);if(layer>=0)c.restoreToCount(layer);continue;}
-            p.setStyle(Paint.Style.FILL);String label=signal&&x.light!=null?"Semafor · "+(x.retained?"sledovaný":x.light.label):x.name+(x.retained?" · sledované":"");float maxW=b.getWidth()*.9f;while(p.measureText(label)>maxW&&label.length()>4)label=label.substring(0,label.length()-2);float tw=p.measureText(label)+fs*.65f;float lx=clamp(cx-tw/2,0,Math.max(0,b.getWidth()-tw)),ly=Math.max(fs*1.35f,r.top-fs*.15f);
+            if(symbol!=null&&(schematic||symbol.kind!=SignCatalog.Kind.TEXT)){
+                float size=Math.min(b.getWidth()*.18f,Math.max(fs*(schematic?.90f:1.9f),Math.min(w,h)));
+                float sx=clamp(cx-size/2,0,b.getWidth()-size),sy=clamp(schematic?cy-size/2:r.top-size-fs*.15f,0,b.getHeight()-size);
+                int layer=x.retained?c.saveLayerAlpha(sx-size*.25f,sy,sx+size*1.25f,Math.min(b.getHeight(),sy+size*2.85f),150):-1;
+                if(schematic)signPainter.post(c,sx,sy,size,b.getHeight());
+                signPainter.draw(c,symbol,sx,sy,size);if(layer>=0)c.restoreToCount(layer);
+            }
+            if(schematic)continue; // all semantic labels hidden in 2D; icon faces remain
+            p.setStyle(Paint.Style.FILL);String label=signal&&x.light!=null?"Semafor · "+(x.retained?"sledovaný":x.light.label):(symbol!=null?symbol.label:x.name)+(x.retained?" · sledované":"");float maxW=b.getWidth()*.9f;while(p.measureText(label)>maxW&&label.length()>4)label=label.substring(0,label.length()-2);float tw=p.measureText(label)+fs*.65f;float lx=clamp(cx-tw/2,0,Math.max(0,b.getWidth()-tw)),ly=symbol!=null&&symbol.kind!=SignCatalog.Kind.TEXT?Math.min(b.getHeight()-fs*.12f,r.bottom+fs*1.25f):Math.max(fs*1.35f,r.top-fs*.15f);
             p.setColor(0xd9111923);c.drawRoundRect(lx,ly-fs*1.25f,lx+tw,ly+fs*.1f,fs*.23f,fs*.23f,p);p.setColor(color);c.drawText(label,lx+fs*.32f,ly-fs*.16f,p);
         }
     }
