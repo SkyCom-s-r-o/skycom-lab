@@ -8,7 +8,10 @@ import java.util.regex.*;
 
 final class RoadEngine implements AutoCloseable {
     private static final OrtEnvironment ENV=OrtEnvironment.getEnvironment();
-    private Model lanes, signs, coco;
+    private volatile Model lanes, signs, coco;
+    private static volatile String nativeDir="";
+    void configureNativeLibraries(String dir){nativeDir=dir==null?"":dir;}
+    String backendReport(){Model l=lanes,c=coco,s=signs;return "YOLOP: "+(l==null?"nenačítaný":l.backend())+"\nYOLOX: "+(c==null?"nenačítaný":c.backend())+"\nZnačky: "+(s==null?"iba STOP / COCO":s.backend());}
     private final java.util.concurrent.ExecutorService objectWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final class TimedBoxes {final List<Box> boxes;final long ms;TimedBoxes(List<Box> b,long t){boxes=b;ms=t;}}
     private VehicleClassifier classifier;
@@ -20,18 +23,18 @@ final class RoadEngine implements AutoCloseable {
         Result(Bitmap i,String s,List<Box> v,List<Box> signs){image=i;status=s;vehicleBoxes=v;signBoxes=signs;}
     }
     private static final class Model implements AutoCloseable {
-        final String path; OrtSession session; int accelerator,profileRuns=0; String evidence=""; Bitmap inputBitmap; int[] pixels; FloatBuffer inputBuffer; int width,height; String input,output; Map<Integer,String> labels=new HashMap<>();
+        final String path; OrtSession session; volatile int accelerator; int profileRuns=0; volatile String evidence=""; Bitmap inputBitmap; int[] pixels; FloatBuffer inputBuffer; int width,height; String input,output; Map<Integer,String> labels=new HashMap<>();
         Model(String p,int accelerated)throws Exception {path=p;open(accelerated);}
         void open(int accelerated)throws Exception {
             if(session!=null){session.close();session=null;}
             try(OrtSession.SessionOptions options=new OrtSession.SessionOptions()){
                 options.setIntraOpNumThreads(3);
                 options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
-                if(accelerated==1)options.addQnn(Map.of("backend_path","libQnnHtp.so","enable_htp_fp16_precision","1","htp_performance_mode","balanced"));
+                if(accelerated==1){java.io.File lib=new java.io.File(nativeDir,"libQnnHtp.so");options.addQnn(Map.of("backend_path",lib.isFile()?lib.getAbsolutePath():"libQnnHtp.so","enable_htp_fp16_precision","1","htp_performance_mode","balanced"));}
                 if(accelerated==2)options.addNnapi();
                 if(accelerated!=0)options.enableProfiling(path+".ortprofile");
                 session=ENV.createSession(path,options);accelerator=accelerated;profileRuns=0;evidence=accelerated==0?"":" · čakám na profil";
-            }catch(Exception|LinkageError e){if(accelerated!=0){android.util.Log.w("RoadVision","Accelerator init failed; CPU fallback",e);open(0);evidence=" · fallback z akcelerátora";return;}throw e;}
+            }catch(Exception|LinkageError e){if(accelerated!=0){android.util.Log.w("RoadVision","Accelerator init failed; CPU fallback",e);open(0);evidence=" · fallback: "+errorText(e);return;}throw e;}
             try{
                 input=session.getInputNames().iterator().next();
                 TensorInfo info=(TensorInfo)session.getInputInfo().get(input).getInfo();
@@ -45,12 +48,13 @@ final class RoadEngine implements AutoCloseable {
                 }
             }catch(Exception e){session.close();session=null;throw e;}
         }
+        static String errorText(Throwable e){String msg=e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage());return msg.length()>240?msg.substring(0,240):msg;}
         String backend(){return (accelerator==1?"QNN HTP požadované":accelerator==2?"NNAPI požadované":"ARM64 CPU · 3 vlákna")+evidence;}
-        void profile(){if(accelerator==0||++profileRuns!=8)return;try{String file=session.endProfiling();org.json.JSONArray events=new org.json.JSONArray(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(file)),java.nio.charset.StandardCharsets.UTF_8));Map<String,Integer> counts=new TreeMap<>();for(int i=0;i<events.length();i++){org.json.JSONObject event=events.optJSONObject(i);if(event==null||!"Node".equals(event.optString("cat")))continue;org.json.JSONObject a=event.optJSONObject("args");if(a==null)continue;String provider=a.optString("provider");if(!provider.isEmpty())counts.merge(provider,1,Integer::sum);}evidence=" · "+(counts.isEmpty()?"EP nepotvrdený":counts.toString());android.util.Log.i("RoadVision",path+evidence);new java.io.File(file).delete();}catch(Exception ex){evidence=" · profil nedostupný";}}
+        void profile(){if(accelerator==0||++profileRuns!=8)return;try{String file=session.endProfiling();org.json.JSONArray events=new org.json.JSONArray(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(file)),java.nio.charset.StandardCharsets.UTF_8));Map<String,Integer> counts=new TreeMap<>();for(int i=0;i<events.length();i++){org.json.JSONObject event=events.optJSONObject(i);if(event==null||!"Node".equals(event.optString("cat")))continue;org.json.JSONObject a=event.optJSONObject("args");if(a==null)continue;String provider=a.optString("provider");if(!provider.isEmpty())counts.merge(provider,1,Integer::sum);}boolean qnn=counts.keySet().stream().anyMatch(x->x.toLowerCase(Locale.ROOT).contains("qnn"));boolean nn=counts.keySet().stream().anyMatch(x->x.toLowerCase(Locale.ROOT).contains("nnapi"));evidence=" · "+(counts.isEmpty()?"EP nepotvrdený":((accelerator==1&&!qnn||accelerator==2&&!nn)?"bez potvrdeného akcelerátora · ":"")+counts.toString());android.util.Log.i("RoadVision",path+evidence);new java.io.File(file).delete();}catch(Exception ex){evidence=" · profil nedostupný";}}
         OrtSession.Result run(FloatBuffer data)throws Exception {
             try(OnnxTensor t=OnnxTensor.createTensor(ENV,data,new long[]{1,3,height,width})){
                 try{OrtSession.Result result=session.run(Collections.singletonMap(input,t));profile();return result;}
-                catch(OrtException e){if(accelerator==0)throw e;android.util.Log.w("RoadVision","Accelerator inference failed",e);open(0);evidence=" · fallback z akcelerátora";return session.run(Collections.singletonMap(input,t));}
+                catch(OrtException e){if(accelerator==0)throw e;android.util.Log.w("RoadVision","Accelerator inference failed",e);open(0);evidence=" · fallback: "+errorText(e);return session.run(Collections.singletonMap(input,t));}
             }
         }
         public void close()throws OrtException {if(session!=null){session.close();session=null;}if(inputBitmap!=null){inputBitmap.recycle();inputBitmap=null;}}
