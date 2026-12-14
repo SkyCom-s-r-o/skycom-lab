@@ -48,13 +48,43 @@ jobs:
           assert all(np.isfinite(v).all() for v in r.values())
           print('YOLOP smoke test passed; zero tensor is a CI test only.')
           PY
+      - name: Bundle licensed AutoVision noncommercial model
+        run: |
+          set -euo pipefail
+          cd app/src/main/assets
+          mkdir -p autovision
+          cd autovision
+          base=https://github.com/bmoldo/carvision/releases/download/v5.13.0
+          for file in car_classifier.tflite class_mapping.json model_manifest.json confusion_pairs.json; do
+            curl -fL --retry 3 "$base/$file" -o "$file"
+          done
+          sha256sum -c <<'HASHES'
+          dc194f500890f7aaa96f80222fed246784cffed052e3dc173f6bfc4ac0edb825  car_classifier.tflite
+          ec5ae6e9f14553fafc5fafd529ae440af56ceede2a625240191b1ae1fc4aad0e  class_mapping.json
+          ffa64c2519326a791d3b2a7c60768e98acb2e18dc7ace9ac8f6105e59649b0fc  model_manifest.json
+          d05757b913cb345d4718fdd3e34eaca9b3eac9f86c8e0992cc6522871ac86115  confusion_pairs.json
+          HASHES
+          curl -fL --retry 3 https://raw.githubusercontent.com/bmoldo/carvision/44be6cee5e6cb09c0459fd3e8a6d30404ab2db59/LICENSE -o LICENSE.txt
+          grep -F 'Required Notice: Copyright (c) 2026 AutoVision / Bogdan Moldovan' LICENSE.txt
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          m=json.loads(Path('model_manifest.json').read_text())
+          labels=json.loads(Path('class_mapping.json').read_text())
+          assert m['num_classes']==len(labels)==897 and m['input_size']==384
+          assert sum(x['rarity']=='BACKGROUND' for x in labels)==1
+          with open('car_classifier.tflite','rb') as f: assert f.read(8)[4:]==b'TFL3'
+          print('AutoVision asset integrity and taxonomy verified')
+          print('Fabia classes:', [x['class_name'] for x in labels if 'fabia' in x['class_name'].lower()])
+          PY
       - name: Assemble debug APK
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - name: Verify signed APK
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/SKYCOM-Road-Vision-0.2.0-arm64.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/SKYCOM-Road-Vision-0.2.0-arm64.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/SKYCOM-Road-Vision-0.3.0-arm64.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/SKYCOM-Road-Vision-0.3.0-arm64.apk
+          cp app/src/main/assets/autovision/LICENSE.txt dist/AUTOVISION-LICENSE.txt
           cd dist
           sha256sum *.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
