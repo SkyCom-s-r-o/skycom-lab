@@ -31,6 +31,18 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: false
+      - name: Require persistent APK signing configuration
+        env:
+          RV_KEYSTORE: ${{ secrets.ROAD_VISION_KEYSTORE_BASE64 }}
+          RV_PASSWORD: ${{ secrets.ROAD_VISION_KEYSTORE_PASSWORD }}
+          RV_CERT_SHA256: ${{ vars.ROAD_VISION_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RV_KEYSTORE" || -z "$RV_PASSWORD" || -z "$RV_CERT_SHA256" ]]; then
+            echo "::error::Set up the persistent signing key using android/road-vision/scripts/setup-signing.ps1. Refusing to publish an APK with a transient debug key."
+            exit 1
+          fi
+          [[ "${RV_CERT_SHA256,,}" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid expected signing certificate SHA-256"; exit 1; }
       - name: Fetch and verify real model assets
         run: |
           set -euo pipefail
@@ -93,11 +105,24 @@ jobs:
           PY
       - name: Assemble debug APK
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
-      - name: Verify signed APK
+      - name: Sign and verify APK with persistent project key
+        env:
+          RV_KEYSTORE: ${{ secrets.ROAD_VISION_KEYSTORE_BASE64 }}
+          RV_PASSWORD: ${{ secrets.ROAD_VISION_KEYSTORE_PASSWORD }}
+          RV_CERT_SHA256: ${{ vars.ROAD_VISION_CERT_SHA256 }}
         run: |
+          set -euo pipefail
+          umask 077
+          keyfile="$(mktemp "$RUNNER_TEMP/road-vision.XXXXXX.p12")"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$RV_KEYSTORE" | base64 --decode > "$keyfile"
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/SKYCOM-Road-Vision-0.6.1-arm64.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/SKYCOM-Road-Vision-0.6.1-arm64.apk
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          apk="dist/SKYCOM-Road-Vision-0.6.2-arm64.apk"
+          "$signer" sign --ks "$keyfile" --ks-type PKCS12 --ks-key-alias roadvision --ks-pass env:RV_PASSWORD --key-pass env:RV_PASSWORD --out "$apk" app/build/outputs/apk/debug/app-debug.apk
+          "$signer" verify --verbose --print-certs "$apk" | tee dist/SIGNING-CERTIFICATE.txt
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' dist/SIGNING-CERTIFICATE.txt | tr '[:upper:]' '[:lower:]')"
+          [[ "$actual" == "${RV_CERT_SHA256,,}" ]] || { echo "::error::Signing certificate changed; APK will not be published."; exit 1; }
           cp app/src/main/assets/autovision/LICENSE.txt dist/AUTOVISION-LICENSE.txt
           cp app/src/main/assets/yolox-license.txt dist/YOLOX-LICENSE.txt
           cd dist

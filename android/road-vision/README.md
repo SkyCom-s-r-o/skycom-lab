@@ -53,3 +53,12 @@ CPU mode now runs independent YOLOP and YOLOX inference concurrently (3 ORT thre
 ## v0.6.1 — Accelerator switching
 
 Accelerator selection is available from the main menu and AI functions. Camera/video decoder stays open while the models reload on the serialized inference worker. Raw video continues at the current position; paused video remains paused and is reanalyzed. In-flight results from the previous accelerator are discarded. Selection persists after successful model reload; on reload failure the previous engine remains in use. Requested backend, loaded choice, model-specific provider evidence and CPU fallback exception are shown in Performance Monitor. A preview-only camera binding failure still requires restarting the camera to restore analysis. QNN HTP is experimental and may fall back to CPU; profiling is not proof of full NPU offload. Android device verification remains necessary.
+
+
+## v0.6.2 — Stable APK signing
+
+GitHub Actions no longer publishes a transiently signed debug APK. It re-signs the debug build with the persistent project PKCS#12 key, verifies the APK and matches the certificate SHA-256 against the pinned repository variable. Missing settings or a certificate mismatch fail the build before publication. One-time migration: uninstall the previously installed transiently signed APK (export CSV beforehand), then install the first persistently signed build. All later builds must use the same key and a nondecreasing versionCode; retain an encrypted offline backup of the keystore and its password. The APK remains a debuggable experimental build, not a production release.
+
+### One-time setup (Windows PowerShell)
+
+Install JDK 17 and GitHub CLI, authenticate with `gh auth login`, then from the repository root run `powershell -ExecutionPolicy Bypass -File android/road-vision/scripts/setup-signing.ps1`. The script stores the key outside the repo under your user profile, refuses to replace an existing pinned fingerprint with a different certificate, uploads the encrypted GitHub Actions secrets and sets the public certificate fingerprint. Back up the key and password securely. Trigger the workflow with `gh workflow run road-vision-android.yml --repo SkyCom-s-r-o/skycom-lab --ref main`.
