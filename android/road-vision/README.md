@@ -90,3 +90,8 @@ The spinner and quick-settings dialog list only execution providers reported by 
 ### QA3 — stage timings and replay sampling
 
 The Performance Monitor now splits YOLOP/YOLOX latency into preprocessing, ORT invocation (including tensor handling and one-time profiling work), and postprocessing. Segmentation scratch arrays and software mask bitmap are reused, clearing every pixel each pass; model inputs and outputs remain unchanged. Video replay checks for AI samples every 16 ms rather than 50 ms, updates the timeline every 200 ms and samples a new texture frame unless explicit paused-frame reanalysis is requested. One-in-flight backpressure and exact-frame rendering are retained. The change is not a measured performance guarantee; test on the device. No CI run on QA.
+
+
+### QA4 — bulk tensor preprocessing
+
+Reuses one heap float staging array per ONNX model, packs planar RGB/BGR using precomputed normalization tables, and performs a single bulk copy into the reusable native-order direct FloatBuffer instead of individual direct-buffer writes. Reuses the input Canvas, Paint and Rect. Input scaling, padding, channel order, FP32 normalization and output handling are unchanged. Extra staging memory is approximately 4.7 MiB for YOLOP and 2 MiB for YOLOX. Added PixelTensorTest for exact float equivalence, channel order, repeated writes and invalid dimensions. On-device performance and Gradle integration require local verification; no CI on QA.

@@ -28,7 +28,7 @@ final class RoadEngine implements AutoCloseable {
     private static final class Model implements AutoCloseable {
         final MaskScratch maskScratch=new MaskScratch(); long preNs,runNs,postNs;
         String stageTimes(){return String.format(Locale.US," [pre %.1f / ORT %.1f / post %.1f ms]",preNs/1e6,runNs/1e6,postNs/1e6);}
-        final String path; OrtSession session; volatile int accelerator; int profileRuns=0; volatile boolean cpuOnly=false; volatile String evidence=""; Bitmap inputBitmap; int[] pixels; FloatBuffer inputBuffer; int width,height; String input,output; Map<Integer,String> labels=new HashMap<>();
+        final String path; OrtSession session; volatile int accelerator; int profileRuns=0; volatile boolean cpuOnly=false; volatile String evidence=""; Bitmap inputBitmap; Canvas inputCanvas; final Paint resizePaint=new Paint(Paint.FILTER_BITMAP_FLAG); final Rect inputRect=new Rect(); int[] pixels; float[] tensorPixels; FloatBuffer inputBuffer; int width,height; String input,output; Map<Integer,String> labels=new HashMap<>();
         Model(String p,int accelerated)throws Exception {path=p;open(accelerated);}
         void open(int accelerated)throws Exception {
             final long initStart=android.os.SystemClock.elapsedRealtime();
@@ -53,13 +53,24 @@ final class RoadEngine implements AutoCloseable {
                 TensorInfo info=(TensorInfo)session.getInputInfo().get(input).getInfo();
                 long[] s=info.getShape();
                 if(s.length!=4||s[0]!=1||s[1]!=3||s[2]<32||s[3]<32||s[2]>1280||s[3]>1280||info.type!=OnnxJavaType.FLOAT)throw new IllegalArgumentException("Model requires fixed FP32 NCHW [1,3,H,W], max 1280.");
-                height=(int)s[2];width=(int)s[3];if(inputBitmap==null||inputBitmap.getWidth()!=width||inputBitmap.getHeight()!=height){if(inputBitmap!=null)inputBitmap.recycle();inputBitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);pixels=new int[width*height];inputBuffer=java.nio.ByteBuffer.allocateDirect(width*height*3*4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();}output=session.getOutputNames().iterator().next();
+                height=(int)s[2];width=(int)s[3];if(inputBitmap==null||inputBitmap.getWidth()!=width||inputBitmap.getHeight()!=height){if(inputBitmap!=null)inputBitmap.recycle();inputBitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);inputCanvas=new Canvas(inputBitmap);pixels=new int[width*height];tensorPixels=new float[width*height*3];inputBuffer=java.nio.ByteBuffer.allocateDirect(width*height*3*4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();}output=session.getOutputNames().iterator().next();
                 labels.clear();String names=session.getMetadata().getCustomMetadata().get("names");
                 if(names!=null){
                     Matcher m=Pattern.compile("['\"]?(\\d+)['\"]?\\s*:\\s*['\"]([^'\"]+)['\"]").matcher(names);
                     while(m.find())labels.put(Integer.parseInt(m.group(1)),m.group(2));
                 }
             }catch(Exception e){session.close();session=null;throw e;}
+        }
+        FloatBuffer prepare(Bitmap image,int left,int top,int rw,int rh,PixelTensor.Layout layout){
+            inputCanvas.drawColor(Color.rgb(114,114,114));
+            inputRect.set(left,top,left+rw,top+rh);
+            inputCanvas.drawBitmap(image,null,inputRect,resizePaint);
+            inputBitmap.getPixels(pixels,0,width,0,0,width,height);
+            PixelTensor.pack(pixels,tensorPixels,layout);
+            inputBuffer.clear();
+            inputBuffer.put(tensorPixels);
+            inputBuffer.flip();
+            return inputBuffer;
         }
         static String errorText(Throwable e){String msg=e.getClass().getSimpleName()+": "+String.valueOf(e.getMessage());return msg.length()>240?msg.substring(0,240):msg;}
         String backend(){return (cpuOnly?"ARM64 CPU · 3 vlákna":accelerator==1?"QNN HTP":accelerator==2?"NNAPI":"CPU")+evidence;}
@@ -70,7 +81,7 @@ final class RoadEngine implements AutoCloseable {
                 catch(OrtException e){if(accelerator==0)throw e;android.util.Log.w("RoadVision","Accelerator inference failed",e);open(0);evidence=" · fallback: "+errorText(e);return session.run(Collections.singletonMap(input,t));}
             }
         }
-        public void close()throws OrtException {if(session!=null){session.close();session=null;}if(inputBitmap!=null){inputBitmap.recycle();inputBitmap=null;}maskScratch.close();}
+        public void close()throws OrtException {if(session!=null){session.close();session=null;}if(inputBitmap!=null){inputBitmap.recycle();inputBitmap=null;}inputCanvas=null;pixels=null;tensorPixels=null;inputBuffer=null;maskScratch.close();}
     }
     void loadRoad(String path,int accelerated)throws Exception{
         Model next=new Model(path,accelerated);
@@ -98,8 +109,7 @@ final class RoadEngine implements AutoCloseable {
     static boolean vehicle(Box b){return Arrays.asList("Vozidlo","Motocykel","Autobus","Nákladné vozidlo").contains(b.name);}
     static List<Box> cocoBoxes(Model m,Bitmap image,float threshold)throws Exception{
         long start=System.nanoTime();int w=m.width,h=m.height,n=w*h;float ratio=Math.min(w/(float)image.getWidth(),h/(float)image.getHeight());int rw=Math.max(1,(int)(ratio*image.getWidth())),rh=Math.max(1,(int)(ratio*image.getHeight()));
-        Bitmap input=m.inputBitmap;Canvas canvas=new Canvas(input);canvas.drawColor(Color.rgb(114,114,114));canvas.drawBitmap(image,null,new Rect(0,0,rw,rh),new Paint(Paint.FILTER_BITMAP_FLAG));
-        int[] px=m.pixels;input.getPixels(px,0,w,0,0,w,h);FloatBuffer data=m.inputBuffer;data.clear();for(int i=0;i<n;i++){int p=px[i];data.put(i,p&255);data.put(n+i,(p>>>8)&255);data.put(2*n+i,(p>>>16)&255);}
+        FloatBuffer data=m.prepare(image,0,0,rw,rh,PixelTensor.Layout.BGR_255);
         Map<Integer,String> classes=Map.of(0,"Chodec",1,"Bicykel",2,"Vozidlo",3,"Motocykel",5,"Autobus",7,"Nákladné vozidlo",9,"Semafor",11,"STOP");
         List<Box> boxes=new ArrayList<>();
         m.preNs=System.nanoTime()-start;long runStart=System.nanoTime(),postStart;
@@ -133,10 +143,7 @@ final class RoadEngine implements AutoCloseable {
         final int w,h,padX,padY,rw,rh; final FloatBuffer data;
         Input(Bitmap b,Model m,boolean normalize){
             w=m.width;h=m.height;float scale=Math.min(w/(float)b.getWidth(),h/(float)b.getHeight());rw=Math.max(1,Math.round(b.getWidth()*scale));rh=Math.max(1,Math.round(b.getHeight()*scale));padX=(w-rw)/2;padY=(h-rh)/2;
-            Bitmap box=m.inputBitmap;Canvas c=new Canvas(box);c.drawColor(Color.rgb(114,114,114));c.drawBitmap(b,null,new Rect(padX,padY,padX+rw,padY+rh),new Paint(Paint.FILTER_BITMAP_FLAG));
-            int n=w*h;int[] px=m.pixels;box.getPixels(px,0,w,0,0,w,h);FloatBuffer d=m.inputBuffer;d.clear();
-            for(int i=0;i<n;i++){float r=Color.red(px[i])/255f,g=Color.green(px[i])/255f,bl=Color.blue(px[i])/255f;d.put(i,normalize?(r-.485f)/.229f:r);d.put(i+n,normalize?(g-.456f)/.224f:g);d.put(i+2*n,normalize?(bl-.406f)/.225f:bl);}
-            data=d;
+            data=m.prepare(b,padX,padY,rw,rh,normalize?PixelTensor.Layout.RGB_IMAGENET:PixelTensor.Layout.RGB_01);
         }
         RectF transform(float x1,float y1,float x2,float y2,Bitmap b){
             float sx=b.getWidth()/(float)rw,sy=b.getHeight()/(float)rh;
