@@ -41,3 +41,8 @@ Camera opens in fullscreen AI mode. A single full-size stage is used; raw previe
 ## v0.5.1 — Camera recovery
 
 CameraX preview remains visible and attached underneath the AI image. Until the first successful inference, the live camera is shown. AI processing failure keeps the raw preview running, displays an error, and allows retry by stopping and starting the camera. If combined use cases cannot bind, preview-only is attempted. GPS permission is no longer requested automatically at camera startup: enable it from the GPS toggle (off/on) or Android app settings while parked. No hardware-camera validation was performed in CI.
+
+
+## v0.6.0 — Replay and performance foundation
+
+Local video uses Android MediaPlayer + TextureView, with play/pause, seek bar, ±10 s, 0.25–2× and RAW/AI/2D modes. AI samples the decoded texture on demand (one in flight); its output shows the exact sampled frame, not an overlay on a later frame. Seek/mode changes invalidate in-flight results. RAW playback is independent of AI. AI playback may lag or skip frames. Video samples are not logged with GPS. CPU is default; QNN HTP (ORT 1.24.1 Android QNN AAR) and NNAPI are selectable while stopped. Accelerator failures fall back to CPU; first eight model runs produce an ORT node-provider summary where supported, not a guaranteed NPU utilization measurement. Reused model input buffers and early rejection of low objectness anchors reduce allocation and postprocessing costs. Camera capture has a separate executor and drops frames while one inference is in flight. No on-device performance measurement, quantized model, full tracking, multi-rate scheduler or GPU renderer is claimed. 20 FPS remains a target. Test using local video or a passenger, never as ADAS.

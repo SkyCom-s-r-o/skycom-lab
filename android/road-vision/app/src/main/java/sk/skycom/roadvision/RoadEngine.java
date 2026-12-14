@@ -18,22 +18,24 @@ final class RoadEngine implements AutoCloseable {
         Result(Bitmap i,String s,List<Box> v,List<Box> signs){image=i;status=s;vehicleBoxes=v;signBoxes=signs;}
     }
     private static final class Model implements AutoCloseable {
-        final String path; OrtSession session; boolean nnapi; int width,height; String input,output; Map<Integer,String> labels=new HashMap<>();
-        Model(String p,boolean accelerated)throws Exception {path=p;open(accelerated);}
-        void open(boolean accelerated)throws Exception {
+        final String path; OrtSession session; int accelerator,profileRuns=0; String evidence=""; Bitmap inputBitmap; int[] pixels; FloatBuffer inputBuffer; int width,height; String input,output; Map<Integer,String> labels=new HashMap<>();
+        Model(String p,int accelerated)throws Exception {path=p;open(accelerated);}
+        void open(int accelerated)throws Exception {
             if(session!=null){session.close();session=null;}
             try(OrtSession.SessionOptions options=new OrtSession.SessionOptions()){
                 options.setIntraOpNumThreads(4);
                 options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT);
-                if(accelerated)options.addNnapi();
-                session=ENV.createSession(path,options);nnapi=accelerated;
-            }catch(Exception e){if(accelerated){open(false);return;}throw e;}
+                if(accelerated==1)options.addQnn(Map.of("backend_path","libQnnHtp.so","enable_htp_fp16_precision","1","htp_performance_mode","balanced"));
+                if(accelerated==2)options.addNnapi();
+                if(accelerated!=0)options.enableProfiling(path+".ortprofile");
+                session=ENV.createSession(path,options);accelerator=accelerated;profileRuns=0;evidence=accelerated==0?"":" · čakám na profil";
+            }catch(Exception|LinkageError e){if(accelerated!=0){android.util.Log.w("RoadVision","Accelerator init failed; CPU fallback",e);open(0);evidence=" · fallback z akcelerátora";return;}throw e;}
             try{
                 input=session.getInputNames().iterator().next();
                 TensorInfo info=(TensorInfo)session.getInputInfo().get(input).getInfo();
                 long[] s=info.getShape();
                 if(s.length!=4||s[0]!=1||s[1]!=3||s[2]<32||s[3]<32||s[2]>1280||s[3]>1280||info.type!=OnnxJavaType.FLOAT)throw new IllegalArgumentException("Model requires fixed FP32 NCHW [1,3,H,W], max 1280.");
-                height=(int)s[2];width=(int)s[3];output=session.getOutputNames().iterator().next();
+                height=(int)s[2];width=(int)s[3];if(inputBitmap==null||inputBitmap.getWidth()!=width||inputBitmap.getHeight()!=height){if(inputBitmap!=null)inputBitmap.recycle();inputBitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);pixels=new int[width*height];inputBuffer=java.nio.ByteBuffer.allocateDirect(width*height*3*4).order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();}output=session.getOutputNames().iterator().next();
                 labels.clear();String names=session.getMetadata().getCustomMetadata().get("names");
                 if(names!=null){
                     Matcher m=Pattern.compile("['\"]?(\\d+)['\"]?\\s*:\\s*['\"]([^'\"]+)['\"]").matcher(names);
@@ -41,21 +43,22 @@ final class RoadEngine implements AutoCloseable {
                 }
             }catch(Exception e){session.close();session=null;throw e;}
         }
-        String backend(){return nnapi?"NNAPI povolené (môže časť počítať CPU)":"ARM64 CPU · 4 vlákna";}
+        String backend(){return (accelerator==1?"QNN HTP požadované":accelerator==2?"NNAPI požadované":"ARM64 CPU · 4 vlákna")+evidence;}
+        void profile(){if(accelerator==0||++profileRuns!=8)return;try{String file=session.endProfiling();org.json.JSONArray events=new org.json.JSONArray(new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(file)),java.nio.charset.StandardCharsets.UTF_8));Map<String,Integer> counts=new TreeMap<>();for(int i=0;i<events.length();i++){org.json.JSONObject event=events.optJSONObject(i);if(event==null||!"Node".equals(event.optString("cat")))continue;org.json.JSONObject a=event.optJSONObject("args");if(a==null)continue;String provider=a.optString("provider");if(!provider.isEmpty())counts.merge(provider,1,Integer::sum);}evidence=" · "+(counts.isEmpty()?"EP nepotvrdený":counts.toString());android.util.Log.i("RoadVision",path+evidence);new java.io.File(file).delete();}catch(Exception ex){evidence=" · profil nedostupný";}}
         OrtSession.Result run(FloatBuffer data)throws Exception {
             try(OnnxTensor t=OnnxTensor.createTensor(ENV,data,new long[]{1,3,height,width})){
-                try{return session.run(Collections.singletonMap(input,t));}
-                catch(OrtException e){if(!nnapi)throw e;open(false);return session.run(Collections.singletonMap(input,t));}
+                try{OrtSession.Result result=session.run(Collections.singletonMap(input,t));profile();return result;}
+                catch(OrtException e){if(accelerator==0)throw e;android.util.Log.w("RoadVision","Accelerator inference failed",e);open(0);evidence=" · fallback z akcelerátora";return session.run(Collections.singletonMap(input,t));}
             }
         }
-        public void close()throws OrtException {if(session!=null){session.close();session=null;}}
+        public void close()throws OrtException {if(session!=null){session.close();session=null;}if(inputBitmap!=null){inputBitmap.recycle();inputBitmap=null;}}
     }
-    void loadRoad(String path,boolean accelerated)throws Exception{
+    void loadRoad(String path,int accelerated)throws Exception{
         Model next=new Model(path,accelerated);
         if(!next.session.getOutputNames().containsAll(Arrays.asList("drive_area_seg","lane_line_seg","det_out"))){next.close();throw new IllegalArgumentException("Not a supported YOLOP graph");}
         if(lanes!=null)lanes.close();lanes=next;
     }
-    void loadSigns(String path,boolean accelerated)throws Exception{
+    void loadSigns(String path,int accelerated)throws Exception{
         Model next=new Model(path,accelerated);
         try{
             TensorInfo info=(TensorInfo)next.session.getOutputInfo().get(next.output).getInfo();
@@ -65,7 +68,7 @@ final class RoadEngine implements AutoCloseable {
         }catch(Exception e){next.close();throw e;}
         if(signs!=null)signs.close();signs=next;
     }
-    void loadObjects(String path,boolean accelerated)throws Exception{
+    void loadObjects(String path,int accelerated)throws Exception{
         Model next=new Model(path,accelerated);
         long[] shape=((TensorInfo)next.session.getOutputInfo().get(next.output).getInfo()).getShape();
         if(next.width!=416||next.height!=416||!Arrays.equals(shape,new long[]{1,3549,85})){next.close();throw new IllegalArgumentException("Expected YOLOX Nano raw output [1,3549,85]");}
@@ -76,14 +79,14 @@ final class RoadEngine implements AutoCloseable {
     static boolean vehicle(Box b){return Arrays.asList("Vozidlo","Motocykel","Autobus","Nákladné vozidlo").contains(b.name);}
     static List<Box> cocoBoxes(Model m,Bitmap image,float threshold)throws Exception{
         int w=m.width,h=m.height,n=w*h;float ratio=Math.min(w/(float)image.getWidth(),h/(float)image.getHeight());int rw=Math.max(1,(int)(ratio*image.getWidth())),rh=Math.max(1,(int)(ratio*image.getHeight()));
-        Bitmap input=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(input);canvas.drawColor(Color.rgb(114,114,114));canvas.drawBitmap(image,null,new Rect(0,0,rw,rh),new Paint(Paint.FILTER_BITMAP_FLAG));
-        int[] px=new int[n];input.getPixels(px,0,w,0,0,w,h);input.recycle();float[] data=new float[3*n];for(int i=0;i<n;i++){data[i]=Color.blue(px[i]);data[n+i]=Color.green(px[i]);data[2*n+i]=Color.red(px[i]);}
+        Bitmap input=m.inputBitmap;Canvas canvas=new Canvas(input);canvas.drawColor(Color.rgb(114,114,114));canvas.drawBitmap(image,null,new Rect(0,0,rw,rh),new Paint(Paint.FILTER_BITMAP_FLAG));
+        int[] px=m.pixels;input.getPixels(px,0,w,0,0,w,h);FloatBuffer data=m.inputBuffer;data.clear();for(int i=0;i<n;i++){int p=px[i];data.put(i,p&255);data.put(n+i,(p>>>8)&255);data.put(2*n+i,(p>>>16)&255);}
         Map<Integer,String> classes=Map.of(0,"Chodec",1,"Bicykel",2,"Vozidlo",3,"Motocykel",5,"Autobus",7,"Nákladné vozidlo",9,"Semafor",11,"STOP");
         List<Box> boxes=new ArrayList<>();
-        try(OrtSession.Result r=m.run(FloatBuffer.wrap(data))){OnnxTensor t=tensor(r,m.output);FloatBuffer d=t.getFloatBuffer();int index=0;
+        try(OrtSession.Result r=m.run(data)){OnnxTensor t=tensor(r,m.output);FloatBuffer d=t.getFloatBuffer();int index=0;
             for(int stride:new int[]{8,16,32})for(int y=0;y<h/stride;y++)for(int x=0;x<w/stride;x++,index++){
-                int j=index*85,cls=0;float best=d.get(j+5);for(int k=1;k<80;k++){float v=d.get(j+5+k);if(v>best){best=v;cls=k;}}
-                float score=best*d.get(j+4);if(!Float.isFinite(score)||score<threshold||!classes.containsKey(cls))continue;
+                int j=index*85,cls=0;float obj=d.get(j+4);if(!Float.isFinite(obj)||obj<threshold)continue;float best=d.get(j+5);for(int k=1;k<80;k++){float v=d.get(j+5+k);if(v>best){best=v;cls=k;}}
+                float score=best*obj;if(!Float.isFinite(score)||score<threshold||!classes.containsKey(cls))continue;
                 double cx=(d.get(j)+x)*stride,cy=(d.get(j+1)+y)*stride,bw=Math.exp(d.get(j+2))*stride,bh=Math.exp(d.get(j+3))*stride;
                 if(!Double.isFinite(cx+cy+bw+bh))continue;
                 RectF box=new RectF(clamp((float)((cx-bw/2)/ratio),0,image.getWidth()),clamp((float)((cy-bh/2)/ratio),0,image.getHeight()),clamp((float)((cx+bw/2)/ratio),0,image.getWidth()),clamp((float)((cy+bh/2)/ratio),0,image.getHeight()));
@@ -110,10 +113,10 @@ final class RoadEngine implements AutoCloseable {
         final int w,h,padX,padY,rw,rh; final FloatBuffer data;
         Input(Bitmap b,Model m,boolean normalize){
             w=m.width;h=m.height;float scale=Math.min(w/(float)b.getWidth(),h/(float)b.getHeight());rw=Math.max(1,Math.round(b.getWidth()*scale));rh=Math.max(1,Math.round(b.getHeight()*scale));padX=(w-rw)/2;padY=(h-rh)/2;
-            Bitmap box=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);Canvas c=new Canvas(box);c.drawColor(Color.rgb(114,114,114));c.drawBitmap(b,null,new Rect(padX,padY,padX+rw,padY+rh),new Paint(Paint.FILTER_BITMAP_FLAG));
-            int n=w*h;int[] px=new int[n];box.getPixels(px,0,w,0,0,w,h);box.recycle();float[] d=new float[3*n];
-            for(int i=0;i<n;i++){float r=Color.red(px[i])/255f,g=Color.green(px[i])/255f,bl=Color.blue(px[i])/255f;d[i]=normalize?(r-.485f)/.229f:r;d[i+n]=normalize?(g-.456f)/.224f:g;d[i+2*n]=normalize?(bl-.406f)/.225f:bl;}
-            data=FloatBuffer.wrap(d);
+            Bitmap box=m.inputBitmap;Canvas c=new Canvas(box);c.drawColor(Color.rgb(114,114,114));c.drawBitmap(b,null,new Rect(padX,padY,padX+rw,padY+rh),new Paint(Paint.FILTER_BITMAP_FLAG));
+            int n=w*h;int[] px=m.pixels;box.getPixels(px,0,w,0,0,w,h);FloatBuffer d=m.inputBuffer;d.clear();
+            for(int i=0;i<n;i++){float r=Color.red(px[i])/255f,g=Color.green(px[i])/255f,bl=Color.blue(px[i])/255f;d.put(i,normalize?(r-.485f)/.229f:r);d.put(i+n,normalize?(g-.456f)/.224f:g);d.put(i+2*n,normalize?(bl-.406f)/.225f:bl);}
+            data=d;
         }
         RectF transform(float x1,float y1,float x2,float y2,Bitmap b){
             float sx=b.getWidth()/(float)rw,sy=b.getHeight()/(float)rh;
