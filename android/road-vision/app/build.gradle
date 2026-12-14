@@ -1,9 +1,19 @@
 plugins { id 'com.android.application' }
 def roadVisionTestBuild = providers.gradleProperty('roadVisionTestBuild').map { it.toBoolean() }.getOrElse(false)
 // Optional, explicitly reviewed traffic-sign model pack. All paths are local to the build machine.
-def signsModel = providers.gradleProperty('roadVisionSignsModel').orNull
-def signsDigest = providers.gradleProperty('roadVisionSignsSha256').orNull
-def signsNotice = providers.gradleProperty('roadVisionSignsNotice').orNull
+def reviewedModel = providers.gradleProperty('roadVisionSignsModel').orNull
+def reviewedDigest = providers.gradleProperty('roadVisionSignsSha256').orNull
+def reviewedNotice = providers.gradleProperty('roadVisionSignsNotice').orNull
+def researchConfig = rootProject.file('sign-model.local.properties')
+def researchProperties = new Properties()
+if (researchConfig.isFile()) researchConfig.withInputStream { researchProperties.load(it) }
+def localResearch = !reviewedModel && !reviewedDigest && !reviewedNotice && researchConfig.isFile()
+if (localResearch && researchProperties.getProperty('researchOnly') != 'true') {
+    throw new GradleException('Local signs config must explicitly declare researchOnly=true.')
+}
+def signsModel = localResearch ? researchProperties.getProperty('roadVisionSignsModel') : reviewedModel
+def signsDigest = localResearch ? researchProperties.getProperty('roadVisionSignsSha256') : reviewedDigest
+def signsNotice = localResearch ? researchProperties.getProperty('roadVisionSignsNotice') : reviewedNotice
 def signsAssets = layout.buildDirectory.dir('generated/roadVisionSigns/assets')
 def prepareSigns = tasks.register('prepareRoadVisionSigns') {
     // Always check the inputs and remove stale generated files when configuration changes.
@@ -13,7 +23,7 @@ def prepareSigns = tasks.register('prepareRoadVisionSigns') {
         def target = signsAssets.get().asFile
         delete(target)
         target.mkdirs()
-        if (!signsModel && !signsDigest && !signsNotice) {
+        if (!localResearch && !signsModel && !signsDigest && !signsNotice) {
             logger.lifecycle('Road Vision: no reviewed built-in signs model configured; STOP fallback only.')
             return
         }
@@ -36,7 +46,7 @@ def prepareSigns = tasks.register('prepareRoadVisionSigns') {
         copy { from model; into target; rename { 'bundled-signs.onnx' } }
         copy { from notice; into target; rename { 'bundled-signs-license.txt' } }
         new File(target, 'bundled-signs.sha256').setText(actual + '\n', 'UTF-8')
-        logger.lifecycle('Road Vision: verified built-in traffic-sign model packaged.')
+        logger.lifecycle(localResearch ? 'Road Vision: local research signs model packaged for DEBUG only.' : 'Road Vision: verified built-in traffic-sign model packaged.')
     }
 }
 android {
@@ -60,7 +70,11 @@ android {
         }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    sourceSets { main { assets.srcDir(signsAssets) } }
+    // Experimental third-party weights are local/debug only. Release APKs never receive them.
+    sourceSets {
+        if (localResearch) debug { assets.srcDir(signsAssets) }
+        else main { assets.srcDir(signsAssets) }
+    }
     androidResources { noCompress += ['onnx'] }
     packaging { jniLibs { useLegacyPackaging = true } }
 }

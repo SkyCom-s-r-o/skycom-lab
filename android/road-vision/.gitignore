@@ -12,3 +12,5 @@ app/src/main/assets/*.txt
 
 # Local model review and preparation
 sign-model.local.properties
+
+.sign-models/

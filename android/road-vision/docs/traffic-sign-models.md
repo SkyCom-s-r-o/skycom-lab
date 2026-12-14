@@ -48,3 +48,14 @@ If none of the properties is set, the build intentionally proceeds without a mod
 
 ## Future integration
 After clearance, pin the approved artifact URL and SHA-256 in a shared asset download manifest, and use the same local build preparation task for CI on main. Keep all QA work isolated until approved. Evaluate Slovak speed limits, priority, prohibition, mandatory, warnings and town boundaries separately; never infer sign applicability to a lane from detection alone.
+
+
+## QA10: one-time local research preparation
+
+The research candidate is pinned to [revision 01ea831](https://huggingface.co/AlessandroFerrante/StreetSignSenseY12n/commit/01ea831ba91825bbc8c725ef7bb730e15de34fe4). The [publisher file page](https://huggingface.co/AlessandroFerrante/StreetSignSenseY12n/blob/main/streetsignsense-yolo12n.pt) publishes the original checkpoint SHA-256 (checked by script). The model card declares CC BY 4.0; this is not a clearance of all base-model and training-data rights. Only isolated, local, non-commercial research. The third-party .pt checkpoint contains pickle; do not execute in an environment containing credentials. A virtualenv is dependency isolation, not a security sandbox. Use a disposable VM or similarly isolated test machine.
+
+Windows with Python 3.11 installed, from android/road-vision:
+
+    powershell -File scripts/prepare-signs-research.ps1 -ResearchOnly
+
+Then Sync Gradle and Run DEBUG as usual. Optional `-Size 416` for a smaller input. The script downloads and exports real pretrained weights, checks source hash, static input/output, class names and finite CPU outputs, and writes the local config only after successful validation. Existing explicit reviewed Gradle properties have priority. Local research pack is excluded from release assets. Delete sign-model.local.properties to disable it. No weights committed or automatically downloaded in CI. The preparation script has not been executed against the checkpoint here; no Android/QNN test has been run.
