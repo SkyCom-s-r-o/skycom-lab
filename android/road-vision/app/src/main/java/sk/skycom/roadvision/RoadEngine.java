@@ -26,6 +26,8 @@ final class RoadEngine implements AutoCloseable {
         Result(Bitmap i,String s,List<Box> v,List<Box> signs){image=i;status=s;vehicleBoxes=v;signBoxes=signs;}
     }
     private static final class Model implements AutoCloseable {
+        final MaskScratch maskScratch=new MaskScratch(); long preNs,runNs,postNs;
+        String stageTimes(){return String.format(Locale.US," [pre %.1f / ORT %.1f / post %.1f ms]",preNs/1e6,runNs/1e6,postNs/1e6);}
         final String path; OrtSession session; volatile int accelerator; int profileRuns=0; volatile boolean cpuOnly=false; volatile String evidence=""; Bitmap inputBitmap; int[] pixels; FloatBuffer inputBuffer; int width,height; String input,output; Map<Integer,String> labels=new HashMap<>();
         Model(String p,int accelerated)throws Exception {path=p;open(accelerated);}
         void open(int accelerated)throws Exception {
@@ -68,7 +70,7 @@ final class RoadEngine implements AutoCloseable {
                 catch(OrtException e){if(accelerator==0)throw e;android.util.Log.w("RoadVision","Accelerator inference failed",e);open(0);evidence=" · fallback: "+errorText(e);return session.run(Collections.singletonMap(input,t));}
             }
         }
-        public void close()throws OrtException {if(session!=null){session.close();session=null;}if(inputBitmap!=null){inputBitmap.recycle();inputBitmap=null;}}
+        public void close()throws OrtException {if(session!=null){session.close();session=null;}if(inputBitmap!=null){inputBitmap.recycle();inputBitmap=null;}maskScratch.close();}
     }
     void loadRoad(String path,int accelerated)throws Exception{
         Model next=new Model(path,accelerated);
@@ -95,12 +97,13 @@ final class RoadEngine implements AutoCloseable {
     void loadIdentity(android.content.Context ctx)throws Exception{if(classifier==null){VehicleClassifier.install(ctx,m->{});classifier=new VehicleClassifier(ctx,true);}}
     static boolean vehicle(Box b){return Arrays.asList("Vozidlo","Motocykel","Autobus","Nákladné vozidlo").contains(b.name);}
     static List<Box> cocoBoxes(Model m,Bitmap image,float threshold)throws Exception{
-        int w=m.width,h=m.height,n=w*h;float ratio=Math.min(w/(float)image.getWidth(),h/(float)image.getHeight());int rw=Math.max(1,(int)(ratio*image.getWidth())),rh=Math.max(1,(int)(ratio*image.getHeight()));
+        long start=System.nanoTime();int w=m.width,h=m.height,n=w*h;float ratio=Math.min(w/(float)image.getWidth(),h/(float)image.getHeight());int rw=Math.max(1,(int)(ratio*image.getWidth())),rh=Math.max(1,(int)(ratio*image.getHeight()));
         Bitmap input=m.inputBitmap;Canvas canvas=new Canvas(input);canvas.drawColor(Color.rgb(114,114,114));canvas.drawBitmap(image,null,new Rect(0,0,rw,rh),new Paint(Paint.FILTER_BITMAP_FLAG));
         int[] px=m.pixels;input.getPixels(px,0,w,0,0,w,h);FloatBuffer data=m.inputBuffer;data.clear();for(int i=0;i<n;i++){int p=px[i];data.put(i,p&255);data.put(n+i,(p>>>8)&255);data.put(2*n+i,(p>>>16)&255);}
         Map<Integer,String> classes=Map.of(0,"Chodec",1,"Bicykel",2,"Vozidlo",3,"Motocykel",5,"Autobus",7,"Nákladné vozidlo",9,"Semafor",11,"STOP");
         List<Box> boxes=new ArrayList<>();
-        try(OrtSession.Result r=m.run(data)){OnnxTensor t=tensor(r,m.output);FloatBuffer d=t.getFloatBuffer();int index=0;
+        m.preNs=System.nanoTime()-start;long runStart=System.nanoTime(),postStart;
+        try(OrtSession.Result r=m.run(data)){postStart=System.nanoTime();m.runNs=postStart-runStart;OnnxTensor t=tensor(r,m.output);FloatBuffer d=t.getFloatBuffer();int index=0;
             for(int stride:new int[]{8,16,32})for(int y=0;y<h/stride;y++)for(int x=0;x<w/stride;x++,index++){
                 int j=index*85,cls=0;float obj=d.get(j+4);if(!Float.isFinite(obj)||obj<threshold)continue;float best=d.get(j+5);for(int k=1;k<80;k++){float v=d.get(j+5+k);if(v>best){best=v;cls=k;}}
                 float score=best*obj;if(!Float.isFinite(score)||score<threshold||!classes.containsKey(cls))continue;
@@ -110,7 +113,7 @@ final class RoadEngine implements AutoCloseable {
                 boxes.add(new Box(box,score,classes.get(cls),cls==11?Color.rgb(255,161,65):Color.CYAN));
             }
         }
-        boxes.sort((a,b)->Float.compare(b.score,a.score));List<Box> result=new ArrayList<>();for(Box b:boxes){if(b.rect.width()<2||b.rect.height()<2)continue;boolean duplicate=false;for(Box a:result)if(a.name.equals(b.name)&&iou(a.rect,b.rect)>.45){duplicate=true;break;}if(!duplicate)result.add(b);if(result.size()>=60)break;}return result;
+        boxes.sort((a,b)->Float.compare(b.score,a.score));List<Box> result=new ArrayList<>();for(Box b:boxes){if(b.rect.width()<2||b.rect.height()<2)continue;boolean duplicate=false;for(Box a:result)if(a.name.equals(b.name)&&iou(a.rect,b.rect)>.45){duplicate=true;break;}if(!duplicate)result.add(b);if(result.size()>=60)break;}m.postNs=System.nanoTime()-postStart;return result;
     }
     List<Box> identify(Bitmap src,List<Box> original,boolean enabled){
         if(!enabled||classifier==null)return original;
@@ -142,12 +145,19 @@ final class RoadEngine implements AutoCloseable {
     }
     static float clamp(float a,float lo,float hi){return Math.max(lo,Math.min(hi,a));}
     static OnnxTensor tensor(OrtSession.Result r,String k){return (OnnxTensor)r.get(k).orElseThrow(()->new IllegalArgumentException("Missing output "+k));}
-    static void mask(Canvas c,Bitmap b,Input in,OnnxTensor t,int color)throws Exception{
+    private static final class MaskScratch {
+        Bitmap bitmap; int[] pixels;
+        void ensure(int w,int h){if(bitmap!=null&&bitmap.getWidth()==w&&bitmap.getHeight()==h)return;close();bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);pixels=new int[w*h];}
+        void close(){if(bitmap!=null)bitmap.recycle();bitmap=null;pixels=null;}
+    }
+    static void mask(Canvas c,Bitmap b,Input in,OnnxTensor t,int color,MaskScratch scratch)throws Exception{
         long[] s=t.getInfo().getShape();if(s.length!=4||s[0]!=1||s[1]!=2)throw new IllegalArgumentException("Unexpected segmentation shape");
-        int w=(int)s[3],h=(int)s[2],n=w*h;FloatBuffer d=t.getFloatBuffer();int[] px=new int[n];for(int i=0;i<n;i++)if(d.get(i+n)>d.get(i))px[i]=color;
-        Bitmap m=Bitmap.createBitmap(px,w,h,Bitmap.Config.ARGB_8888);
+        int w=(int)s[3],h=(int)s[2],n=w*h;FloatBuffer d=t.getFloatBuffer();scratch.ensure(w,h);int[] px=scratch.pixels;
+        for(int i=0;i<n;i++)px[i]=d.get(i+n)>d.get(i)?color:0;
+        scratch.bitmap.setPixels(px,0,w,0,0,w,h);
         Rect src=new Rect(Math.round(in.padX*w/(float)in.w),Math.round(in.padY*h/(float)in.h),Math.round((in.padX+in.rw)*w/(float)in.w),Math.round((in.padY+in.rh)*h/(float)in.h));
-        c.drawBitmap(m,src,new Rect(0,0,b.getWidth(),b.getHeight()),null);m.recycle();
+        // The destination is a software Bitmap Canvas, so drawBitmap consumes the mask synchronously.
+        c.drawBitmap(scratch.bitmap,src,new Rect(0,0,b.getWidth(),b.getHeight()),null);
     }
     static final class Box {
         final RectF rect;final float score;final String name;final int color;
@@ -199,8 +209,16 @@ final class RoadEngine implements AutoCloseable {
         java.util.concurrent.CompletableFuture<TimedBoxes> objectFuture=null;
         if(useLane&&useCoco&&lanes.cpuOnly&&coco.cpuOnly){objectFuture=java.util.concurrent.CompletableFuture.supplyAsync(()->{long st=System.nanoTime();try{return new TimedBoxes(cocoBoxes(coco,image,threshold),(System.nanoTime()-st)/1000000);}catch(Exception ex){throw new java.util.concurrent.CompletionException(ex);}},objectWorker);}
         try{
-        if(useLane){long start=System.nanoTime();Input p=new Input(image,lanes,true);try(OrtSession.Result r=lanes.run(p.data)){if(road){mask(c,b,p,tensor(r,"drive_area_seg"),schematic?0xff344453:0x5020d992);mask(c,b,p,tensor(r,"lane_line_seg"),schematic?0xffd5e0ed:0xdcffcf56);}if(objects&&coco==null){vehicleDetections=nms(vehicles(r,b,p,threshold));boxes.addAll(vehicleDetections);}}status.append("YOLOP ").append((System.nanoTime()-start)/1000000).append(" ms · ").append(lanes.backend());}
-        List<Box> generic=new ArrayList<>();if(useCoco){long st=System.nanoTime();TimedBoxes detected=objectFuture==null?new TimedBoxes(cocoBoxes(coco,image,threshold),(System.nanoTime()-st)/1000000):objectFuture.get();for(Box x:detected.boxes){if(x.name.equals("STOP")){if(sign&&signs==null)signDetections.add(x);}else if(objects){generic.add(x);if(vehicle(x))vehicleDetections.add(x);}}status.append("\nYOLOX ").append(detected.ms).append(" ms · ").append(coco.backend());if(objectFuture!=null)status.append(" · paralelne s YOLOP");}
+        if(useLane){
+            long start=System.nanoTime();Input p=new Input(image,lanes,true);long runStart=System.nanoTime(),postStart;lanes.preNs=runStart-start;
+            try(OrtSession.Result r=lanes.run(p.data)){
+                postStart=System.nanoTime();lanes.runNs=postStart-runStart;
+                if(road){mask(c,b,p,tensor(r,"drive_area_seg"),schematic?0xff344453:0x5020d992,lanes.maskScratch);mask(c,b,p,tensor(r,"lane_line_seg"),schematic?0xffd5e0ed:0xdcffcf56,lanes.maskScratch);}
+                if(objects&&coco==null){vehicleDetections=nms(vehicles(r,b,p,threshold));boxes.addAll(vehicleDetections);}
+            }
+            long finish=System.nanoTime();lanes.postNs=finish-postStart;status.append("YOLOP ").append((finish-start)/1000000).append(" ms").append(lanes.stageTimes()).append(" · ").append(lanes.backend());
+        }
+        List<Box> generic=new ArrayList<>();if(useCoco){long st=System.nanoTime();TimedBoxes detected=objectFuture==null?new TimedBoxes(cocoBoxes(coco,image,threshold),(System.nanoTime()-st)/1000000):objectFuture.get();for(Box x:detected.boxes){if(x.name.equals("STOP")){if(sign&&signs==null)signDetections.add(x);}else if(objects){generic.add(x);if(vehicle(x))vehicleDetections.add(x);}}status.append("\nYOLOX ").append(detected.ms).append(" ms").append(coco.stageTimes()).append(" · ").append(coco.backend());if(objectFuture!=null)status.append(" · paralelne s YOLOP");}
         if(sign&&signs!=null){long start=System.nanoTime();Input p=new Input(image,signs,false);try(OrtSession.Result r=signs.run(p.data)){signDetections=nms(signBoxes(signs,r,b,p,threshold));}status.append("\nZnačky ").append((System.nanoTime()-start)/1000000).append(" ms · ").append(signs.backend());}
         else if(sign)status.append(coco!=null?"\nZnačky: iba STOP (COCO), širší model importuj":"\nModel značiek nie je načítaný.");
         drawBoxes(c,b,identify(image,coco!=null?generic:vehicleDetections,identify),schematic);drawBoxes(c,b,signDetections,schematic);long ms=(System.nanoTime()-begin)/1000000;status.append("\nCelkom ").append(ms).append(" ms · ").append(String.format(Locale.US,"%.1f",1000.0/Math.max(1,ms))).append(" FPS inferencie (nie kamera)");

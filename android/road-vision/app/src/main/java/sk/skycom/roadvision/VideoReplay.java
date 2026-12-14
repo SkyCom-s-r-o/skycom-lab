@@ -23,15 +23,15 @@ final class VideoReplay {
     private final Context context; private final Handler handler=new Handler(Looper.getMainLooper());
     private MediaPlayer media; private Surface surface; private Uri source;
     private boolean prepared,dragging,seeking,ended,hasFrame,wantPlay;
-    private int duration,videoW,videoH; private long analyzed=-1; private float rate=1f;
+    private int duration,videoW,videoH; private long analyzed=-1,frameSerial=0,capturedSerial=-1,lastClockUpdate=0; private float rate=1f;
     private Runnable invalidate=()->{},sample=()->{}; private Consumer<String> error=x->{};
-    private final Runnable tick=new Runnable(){public void run(){if(source==null)return;if(ready()){int pos=(int)position();if(!dragging){timeline.setProgress(pos);clock.setText(time(pos)+" / "+time(duration));}if(!dragging&&!seeking)sample.run();}handler.postDelayed(this,50);}};
+    private final Runnable tick=new Runnable(){public void run(){if(source==null)return;if(ready()){long now=android.os.SystemClock.elapsedRealtime();if(!dragging&&now-lastClockUpdate>=200){int pos=(int)position();timeline.setProgress(pos);clock.setText(time(pos)+" / "+time(duration));lastClockUpdate=now;}if(!dragging&&!seeking)sample.run();}handler.postDelayed(this,16);}};
     VideoReplay(Context c){
         context=c;texture=new TextureView(c);texture.setVisibility(View.GONE);texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
             public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){if(source!=null)prepare(t);}
             public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
             public boolean onSurfaceTextureDestroyed(SurfaceTexture t){releaseMedia();return true;}
-            public void onSurfaceTextureUpdated(SurfaceTexture t){hasFrame=true;}
+            public void onSurfaceTextureUpdated(SurfaceTexture t){hasFrame=true;frameSerial++;}
         });
         texture.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->fit());
         controls=new LinearLayout(c);controls.setOrientation(LinearLayout.VERTICAL);controls.setPadding(12,0,12,4);controls.setBackgroundColor(0xff111923);
@@ -68,9 +68,9 @@ final class VideoReplay {
     void toggle(){if(!prepared||media==null)return;try{if(playing()){wantPlay=false;media.pause();play.setText("▶");invalidate.run();}else{wantPlay=true;if(ended){seek(0);}else{media.start();applyRate();}play.setText("Ⅱ");}}catch(Exception e){error.accept("Prehrávanie: "+e.getMessage());}}
     void seek(long value){if(!prepared||media==null)return;try{seeking=true;hasFrame=false;analyzed=-1;aiTime.setText("AI: čakám po posune");invalidate.run();media.seekTo(ReplayPolicy.clampSeek(value,duration),MediaPlayer.SEEK_CLOSEST);}catch(Exception e){seeking=false;error.accept("Posun: "+e.getMessage());}}
     private void applyRate(){if(!prepared||media==null)return;try{boolean wasPlaying=playing();if(!wasPlaying)return;media.setPlaybackParams(new PlaybackParams().setSpeed(rate).setPitch(1f));}catch(Exception e){aiTime.setText("Rýchlosť nepodporovaná dekodérom");}}
-    Bitmap capture(int maxEdge){if(!ready()||videoW<=0||videoH<=0||!texture.isAvailable())return null;int[] size=ReplayPolicy.fit(videoW,videoH,maxEdge);return texture.getBitmap(size[0],size[1]);}
+    Bitmap capture(int maxEdge,boolean force){if(!ready()||videoW<=0||videoH<=0||!texture.isAvailable()||(!force&&capturedSerial==frameSerial))return null;int[] size=ReplayPolicy.fit(videoW,videoH,maxEdge);Bitmap b=texture.getBitmap(size[0],size[1]);if(b!=null)capturedSerial=frameSerial;return b;}
     void setAnalyzed(long ms){analyzed=ms;aiTime.setText("AI snímka "+time(ms)+" · RAW "+time(position())+" (môže mať oneskorenie)");}
     private void releaseMedia(){prepared=false;hasFrame=false;seeking=false;if(media!=null){media.release();media=null;}if(surface!=null){surface.release();surface=null;}}
-    void close(){handler.removeCallbacks(tick);source=null;releaseMedia();duration=0;videoW=0;videoH=0;ended=false;dragging=false;wantPlay=false;analyzed=-1;texture.setVisibility(View.GONE);controls.setVisibility(View.GONE);}
+    void close(){handler.removeCallbacks(tick);frameSerial=0;capturedSerial=-1;lastClockUpdate=0;source=null;releaseMedia();duration=0;videoW=0;videoH=0;ended=false;dragging=false;wantPlay=false;analyzed=-1;texture.setVisibility(View.GONE);controls.setVisibility(View.GONE);}
     static String time(long ms){return ReplayPolicy.time(ms);}
 }

@@ -85,3 +85,8 @@ QA adds verbose ORT session logging for QNN, model-specific session initializati
 ### QA2 — supported backend selection
 
 The spinner and quick-settings dialog list only execution providers reported by the bundled ORT runtime (CPU/QNN in the current device log). An unsupported persisted NNAPI choice is reset to CPU at startup before model creation. The label `0.6.3 QA2` and startup Logcat marker distinguish this local diagnostic revision. QNN availability is not proof of HTP offload. No runtime or model change; local build and hardware validation still required.
+
+
+### QA3 — stage timings and replay sampling
+
+The Performance Monitor now splits YOLOP/YOLOX latency into preprocessing, ORT invocation (including tensor handling and one-time profiling work), and postprocessing. Segmentation scratch arrays and software mask bitmap are reused, clearing every pixel each pass; model inputs and outputs remain unchanged. Video replay checks for AI samples every 16 ms rather than 50 ms, updates the timeline every 200 ms and samples a new texture frame unless explicit paused-frame reanalysis is requested. One-in-flight backpressure and exact-frame rendering are retained. The change is not a measured performance guarantee; test on the device. No CI run on QA.
