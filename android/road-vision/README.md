@@ -80,3 +80,8 @@ CI retries Gradle up to three times only for recognized transient repository/net
 ### QA — accelerator diagnostics
 
 QA adds verbose ORT session logging for QNN, model-specific session initialization timing, available EP reporting and rejection of an unavailable NNAPI selection. This is diagnostic only; it does not force strict CPU fallback disabling or guarantee HTP offload. Android Logcat: filter `RoadVision`, `onnxruntime`, `QNN`, `HTP`, `FastRPC`, `cdsp` during a QNN switch. Verbose QNN logging can affect benchmark results. Build locally on QA; no automatic APK workflow on QA.
+
+
+### QA2 — supported backend selection
+
+The spinner and quick-settings dialog list only execution providers reported by the bundled ORT runtime (CPU/QNN in the current device log). An unsupported persisted NNAPI choice is reset to CPU at startup before model creation. The label `0.6.3 QA2` and startup Logcat marker distinguish this local diagnostic revision. QNN availability is not proof of HTP offload. No runtime or model change; local build and hardware validation still required.

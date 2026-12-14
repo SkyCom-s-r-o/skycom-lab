@@ -55,6 +55,9 @@ public final class MainActivity extends ComponentActivity {
     Button fullscreen,fullMode,fullExit,fullStop; TextView fullStats,signState; CheckBox identifyBox; Spinner quality; long lastUiFrame=0,lastSummaryAt=0; double renderedFps=0; volatile int captureLongEdge=1280; volatile boolean aiFault=false; boolean cameraFrameReady=false; String cameraProblem="";
     volatile int displayMode=0; volatile int accelerator=0,loadedAccelerator=-1,modelRevision=0; Spinner backend; TextView backendState; String loadIssue=""; boolean resumeReplayAfterLoad=false; boolean sourceAiDisabled=false;
     static final String[] BACKENDS={"CPU","Qualcomm QNN HTP","NNAPI"};
+    final ArrayList<Integer> availableBackends=new ArrayList<>();
+    String[] backendLabels(){return availableBackends.stream().map(i->BACKENDS[i]).toArray(String[]::new);}
+    void syncBackendSelection(){if(backend!=null){int pos=availableBackends.indexOf(accelerator);if(pos>=0&&backend.getSelectedItemPosition()!=pos)backend.setSelection(pos);}}
     String lastMetrics=""; int lastEngineGeneration=-1; Button visualMode;
     TextView logSummary; CheckBox gpsBox,plateBox,recordBox; Button exportCsv,showLog,clearLog;
     LocationManager locationManager;
@@ -79,10 +82,15 @@ public final class MainActivity extends ComponentActivity {
     final ActivityResultLauncher<String[]> videoPicker=registerForActivityResult(new ActivityResultContracts.OpenDocument(),u->{if(u!=null)analyzeVideo(u);});
     final ActivityResultLauncher<String[]> modelPicker=registerForActivityResult(new ActivityResultContracts.OpenDocument(),u->{if(u!=null)loadExternal(u);});
     @Override public void onCreate(Bundle b){
-        super.onCreate(b);accelerator=Math.max(0,Math.min(2,getPreferences(MODE_PRIVATE).getInt("accelerator",0)));getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);locationManager=(LocationManager)getSystemService(LOCATION_SERVICE);getWindow().setStatusBarColor(0xff0b1220);getWindow().setNavigationBarColor(0xff0b1220);
+        super.onCreate(b);
+        availableBackends.add(0);if(RoadEngine.hasQnn())availableBackends.add(1);if(RoadEngine.hasNnapi())availableBackends.add(2);
+        int saved=getPreferences(MODE_PRIVATE).getInt("accelerator",0);accelerator=availableBackends.contains(saved)?saved:0;nnapi=accelerator==2;
+        if(saved!=accelerator){getPreferences(MODE_PRIVATE).edit().putInt("accelerator",accelerator).apply();android.util.Log.w("RoadVision","Stored backend unavailable: "+saved+"; reset to CPU");}
+        android.util.Log.i("RoadVision","QA2 startup: available="+RoadEngine.availableProviders()+" requested="+BACKENDS[accelerator]);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);locationManager=(LocationManager)getSystemService(LOCATION_SERVICE);getWindow().setStatusBarColor(0xff0b1220);getWindow().setNavigationBarColor(0xff0b1220);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff0b1220);root.setPadding(dp(12),dp(10),dp(12),dp(8));
         if(android.os.Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets a=insets.getInsets(WindowInsets.Type.systemBars());if(displayMode==0)v.setPadding(dp(12)+a.left,dp(10)+a.top,dp(12)+a.right,dp(8)+a.bottom);else v.setPadding(0,0,0,0);return insets;});
-        TextView title=text("SKYCOM Road Vision · 0.6.3",22,0xff42e1c0);root.addView(title);
+        TextView title=text("SKYCOM Road Vision · 0.6.3 QA2",22,0xff42e1c0);root.addView(title);
         TextView warning=text("Výskumný prototyp, nie ADAS. Obsluha iba spolujazdcom alebo pri státí.",12,0xffe6c180);root.addView(warning);
         root.addView(button("Identifikátor vozidiel · Vehicle Intelligence",v->{stopSource();startActivity(new Intent(this,VehicleActivity.class));}));
         LinearLayout bar=row();start=button("Kamera",v->requestCamera());stop=button("Stop",v->stopSource());photo=button("Foto",v->{stopSource();photoPicker.launch(new String[]{"image/*"});});video=button("Video",v->{stopSource();videoPicker.launch(new String[]{"video/*"});});
@@ -104,7 +112,7 @@ public final class MainActivity extends ComponentActivity {
         gpsBox=check("GPS pri živej kamere",true,v->{gps=v;if(!v)stopLocation();else if(live)startLocation(true);});cfg.addView(gpsBox);
         recordBox=check("Zapisovať dopravné značky",true,v->recordSigns=v);cfg.addView(recordBox);
         plateBox=check("EČV – experimentálne OCR (voliteľné)",false,v->{if(v&&!plates)new AlertDialog.Builder(this).setTitle("Lokálne čítanie EČV").setMessage("Iba na oprávnené testovanie. Dva zhodné OCR výsledky, jeden záznam na EČV v relácii. Môže obsahovať chyby a osobné údaje. Žiadny cloud ani identifikácia majiteľa. Export je na tvoju zodpovednosť.").setPositiveButton("Zapnúť",(d,w)->{plates=true;ocrStatus="OCR čaká na vozidlo";}).setNegativeButton("Nie",(d,w)->plateBox.setChecked(false)).setOnCancelListener(d->plateBox.setChecked(false)).show();else if(!v){plates=false;ocrStatus="EČV vypnuté";log.resetPending();}});cfg.addView(plateBox);
-        backend=new Spinner(this);backend.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,BACKENDS));backend.setSelection(accelerator);cfg.addView(text("AI akcelerátor (aj počas kamery a videa)",12,0xffa3b4c8));cfg.addView(backend);backendState=text("Načítavam modely…",12,0xff42e1c0);cfg.addView(backendState);backend.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> a,View v,int pos,long id){switchAccelerator(pos);}public void onNothingSelected(AdapterView<?> a){}});nnBox=check("NNAPI",false,v->{});nnBox.setVisibility(View.GONE);
+        backend=new Spinner(this);backend.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,backendLabels()));syncBackendSelection();cfg.addView(text("AI akcelerátor (aj počas kamery a videa)",12,0xffa3b4c8));cfg.addView(backend);backendState=text("Načítavam modely…",12,0xff42e1c0);cfg.addView(backendState);backend.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> a,View v,int pos,long id){if(pos>=0&&pos<availableBackends.size())switchAccelerator(availableBackends.get(pos));}public void onNothingSelected(AdapterView<?> a){}});nnBox=check("NNAPI",false,v->{});nnBox.setVisibility(View.GONE);
         TextView th=text("Prah: 35 %",13,0xffa3b4c8);cfg.addView(th);SeekBar seek=new SeekBar(this);seek.setMax(80);seek.setProgress(25);seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean u){threshold=(p+10)/100f;th.setText("Prah: "+(p+10)+" %");}public void onStartTrackingTouch(SeekBar s){}public void onStopTrackingTouch(SeekBar s){}});cfg.addView(seek);
         importModel=button("Importovať vlastný ONNX značiek",v->{stopSource();modelPicker.launch(new String[]{"application/octet-stream","application/onnx","*/*"});});cfg.addView(importModel);
         status=text("Načítavam lokálne modely…",13,0xffe8f0fa);cfg.addView(status);
@@ -136,16 +144,16 @@ public final class MainActivity extends ComponentActivity {
     }
     void switchAccelerator(int target){
         if(target==accelerator||closed)return;
-        if(target==2&&!RoadEngine.hasNnapi()){backend.setSelection(accelerator);Toast.makeText(this,"NNAPI nie je v tejto ORT knižnici dostupné. Vyber CPU alebo QNN HTP.",Toast.LENGTH_LONG).show();return;}
-        if(active&&!live&&!replay){backend.setSelection(accelerator);Toast.makeText(this,"Počkaj na dokončenie analýzy fotografie.",Toast.LENGTH_SHORT).show();return;}
-        if(loading){backend.setSelection(accelerator);Toast.makeText(this,"Prebieha načítanie modelov.",Toast.LENGTH_SHORT).show();return;}
-        accelerator=target;nnapi=target==2;backend.setSelection(target);
+        if(!availableBackends.contains(target)){syncBackendSelection();Toast.makeText(this,"Akcelerátor nie je dostupný v tejto ORT knižnici.",Toast.LENGTH_LONG).show();return;}
+        if(active&&!live&&!replay){syncBackendSelection();Toast.makeText(this,"Počkaj na dokončenie analýzy fotografie.",Toast.LENGTH_SHORT).show();return;}
+        if(loading){syncBackendSelection();Toast.makeText(this,"Prebieha načítanie modelov.",Toast.LENGTH_SHORT).show();return;}
+        accelerator=target;nnapi=target==2;syncBackendSelection();
         modelRevision++;replayRevision++;replayDirty=true;cameraFrameReady=false;lastMetrics="";lastUiFrame=0;renderedFps=0;loadIssue="";
         // Keep decoder and playback clock untouched; RAW is visible while AI reloads.
         if((live||replay)&&!sourceAiDisabled){aiFault=false;cameraProblem="";}else if(live&&sourceAiDisabled){cameraProblem="Kamera iba LIVE · pre AI reštartuj kameru";}
         updateCameraLayers();loadModels();
     }
-    void chooseAccelerator(){new AlertDialog.Builder(this).setTitle("AI akcelerátor").setSingleChoiceItems(BACKENDS,accelerator,(dialog,which)->{dialog.dismiss();switchAccelerator(which);}).setNegativeButton("Zavrieť",null).show();}
+    void chooseAccelerator(){new AlertDialog.Builder(this).setTitle("AI akcelerátor").setSingleChoiceItems(backendLabels(),availableBackends.indexOf(accelerator),(dialog,which)->{dialog.dismiss();if(which>=0&&which<availableBackends.size())switchAccelerator(availableBackends.get(which));}).setNegativeButton("Zavrieť",null).show();}
     String backendReport(){RoadEngine current=engine;return "ORT EP: "+(current==null?"načítavam":RoadEngine.availableProviders())+"\nPožadovaný: "+BACKENDS[accelerator]+(loading?" · načítavam…":loadedAccelerator<0?" · modely nenačítané":" · načítaná voľba "+BACKENDS[loadedAccelerator])+(loadIssue.isEmpty()?"":"\n"+loadIssue)+(current==null?"":"\n"+current.backendReport());}
     void showPerformance(){android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);String thermal=pm==null?"?":String.valueOf(pm.getCurrentThermalStatus());new AlertDialog.Builder(this).setTitle("Performance monitor").setMessage(backendReport()+"\n\nAI výstup: "+String.format(Locale.US,"%.1f FPS",renderedFps)+"\nThermal status: "+thermal+" (0 = normálny, 6 = shutdown)\n\n"+lastMetrics+"\n\nProfil EP po 8 úspešných inferenciách; počty sú udalosti uzlov, nie percento výkonu NPU.").setPositiveButton("OK",null).show();}
     void showQuickSettings(){
@@ -181,7 +189,7 @@ public final class MainActivity extends ComponentActivity {
             try{copyAsset("signs.onnx",signFile);next.loadSigns(signFile.getAbsolutePath(),accel);signLoaded=true;signStatus="Model značiek pripravený.";}catch(Exception|LinkageError e){signStatus="Značky: "+e.getMessage()+" · importuj kompatibilný ONNX.";}
             RoadEngine old=engine;engine=next;next=null;objectReady=objLoaded;identityReady=idLoaded;signReady=signLoaded;loadedAccelerator=accel;success=true;if(old!=null)try{old.close();}catch(Exception ignored){}message("Pripravené · "+signStatus+extras+"\nQNN/NNAPI sú experimentálne; skutočné priradenie uzlov ukáže profilovanie.");
         }catch(Exception|LinkageError e){if(next!=null)try{next.close();}catch(Exception ignored){}failure=e.getClass().getSimpleName()+": "+e.getMessage();android.util.Log.e("RoadVision","Model reload failed",e);message("Model: "+failure);}
-        finally{final boolean ok=success;final String why=failure;runOnUiThread(()->{loading=false;if(closed)return;if(ok){android.util.Log.i("RoadVision","Model reload complete: "+BACKENDS[accel]);getPreferences(MODE_PRIVATE).edit().putInt("accelerator",accel).apply();loadIssue="";}else{loadIssue="Načítanie zlyhalo: "+why;if(loadedAccelerator>=0){accelerator=loadedAccelerator;backend.setSelection(accelerator);}Toast.makeText(this,loadIssue,Toast.LENGTH_LONG).show();}replayDirty=true;buttons();refreshFullStats();if(resumeReplayAfterLoad){resumeReplayAfterLoad=false;if(replay&&player.ready()&&!player.playing())player.toggle();}});}
+        finally{final boolean ok=success;final String why=failure;runOnUiThread(()->{loading=false;if(closed)return;if(ok){android.util.Log.i("RoadVision","Model reload complete: "+BACKENDS[accel]);getPreferences(MODE_PRIVATE).edit().putInt("accelerator",accel).apply();loadIssue="";}else{loadIssue="Načítanie zlyhalo: "+why;if(loadedAccelerator>=0){accelerator=loadedAccelerator;syncBackendSelection();}Toast.makeText(this,loadIssue,Toast.LENGTH_LONG).show();}replayDirty=true;buttons();refreshFullStats();if(resumeReplayAfterLoad){resumeReplayAfterLoad=false;if(replay&&player.ready()&&!player.playing())player.toggle();}});}
     });}
     void requestCamera(){if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)startCamera();else permission.launch(Manifest.permission.CAMERA);}
     void startCamera(){if(active||loading||engine==null||closed)return;active=true;live=true;sourceAiDisabled=false;aiFault=false;cameraFrameReady=false;cameraProblem="";lastOcr=0;lastFix=null;log.resetPending();int token=++generation;lastUiFrame=0;renderedFps=0;schematic=false;setDisplayMode(1);buttons();startLocation(false);

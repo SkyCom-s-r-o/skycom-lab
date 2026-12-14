@@ -11,7 +11,8 @@ final class RoadEngine implements AutoCloseable {
     private volatile Model lanes, signs, coco;
     private static volatile String nativeDir="";
     static String availableProviders(){return OrtEnvironment.getAvailableProviders().toString();}
-    static boolean hasNnapi(){return OrtEnvironment.getAvailableProviders().stream().anyMatch(p->p.name().toUpperCase(Locale.ROOT).contains("NNAPI"));}
+    static boolean hasNnapi(){return OrtEnvironment.getAvailableProviders().stream().anyMatch(p->p.name().equalsIgnoreCase("NNAPI"));}
+    static boolean hasQnn(){return OrtEnvironment.getAvailableProviders().stream().anyMatch(p->p.name().equalsIgnoreCase("QNN"));}
     void configureNativeLibraries(String dir){nativeDir=dir==null?"":dir;if(nativeDir.isEmpty())return;try{String old=android.system.Os.getenv("ADSP_LIBRARY_PATH");String paths=nativeDir+";/vendor/lib/rfsa/adsp;/odm/lib/rfsa/adsp;/system/lib/rfsa/adsp;/system/vendor/lib/rfsa/adsp;/dsp";if(old!=null&&!old.isEmpty()&&!old.startsWith(nativeDir+";"))paths+=";"+old;android.system.Os.setenv("ADSP_LIBRARY_PATH",paths,true);android.util.Log.i("RoadVision","DSP library directory: "+nativeDir+"; HTP v79 stub="+new java.io.File(nativeDir,"libQnnHtpV79Stub.so").isFile()+"; skel="+new java.io.File(nativeDir,"libQnnHtpV79Skel.so").isFile());}catch(Exception ex){android.util.Log.w("RoadVision","DSP library path setup failed",ex);}}
     String backendReport(){Model l=lanes,c=coco,s=signs;return "YOLOP: "+(l==null?"nenačítaný":l.backend())+"\nYOLOX: "+(c==null?"nenačítaný":c.backend())+"\nZnačky: "+(s==null?"iba STOP / COCO":s.backend());}
     private final java.util.concurrent.ExecutorService objectWorker=java.util.concurrent.Executors.newSingleThreadExecutor();
