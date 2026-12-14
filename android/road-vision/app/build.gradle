@@ -1,5 +1,44 @@
 plugins { id 'com.android.application' }
 def roadVisionTestBuild = providers.gradleProperty('roadVisionTestBuild').map { it.toBoolean() }.getOrElse(false)
+// Optional, explicitly reviewed traffic-sign model pack. All paths are local to the build machine.
+def signsModel = providers.gradleProperty('roadVisionSignsModel').orNull
+def signsDigest = providers.gradleProperty('roadVisionSignsSha256').orNull
+def signsNotice = providers.gradleProperty('roadVisionSignsNotice').orNull
+def signsAssets = layout.buildDirectory.dir('generated/roadVisionSigns/assets')
+def prepareSigns = tasks.register('prepareRoadVisionSigns') {
+    // Always check the inputs and remove stale generated files when configuration changes.
+    outputs.dir(signsAssets)
+    outputs.upToDateWhen { false }
+    doLast {
+        def target = signsAssets.get().asFile
+        delete(target)
+        target.mkdirs()
+        if (!signsModel && !signsDigest && !signsNotice) {
+            logger.lifecycle('Road Vision: no reviewed built-in signs model configured; STOP fallback only.')
+            return
+        }
+        if (!signsModel || !signsDigest || !signsNotice || !(signsDigest ==~ /(?i)[a-f0-9]{64}/)) {
+            throw new GradleException('Configure roadVisionSignsModel, roadVisionSignsSha256 and roadVisionSignsNotice together.')
+        }
+        def model = rootProject.file(signsModel)
+        def notice = rootProject.file(signsNotice)
+        if (!model.isFile() || model.length() < 1024 || model.length() > 100L * 1024 * 1024 || !notice.isFile() || notice.length() == 0) {
+            throw new GradleException('Missing/invalid reviewed ONNX model or licence notice (maximum model size 100 MiB).')
+        }
+        def md = java.security.MessageDigest.getInstance('SHA-256')
+        model.withInputStream { input ->
+            byte[] buf = new byte[65536]
+            int n
+            while ((n = input.read(buf)) != -1) md.update(buf, 0, n)
+        }
+        def actual = md.digest().encodeHex().toString()
+        if (!actual.equalsIgnoreCase(signsDigest)) throw new GradleException('Traffic-sign ONNX SHA-256 mismatch.')
+        copy { from model; into target; rename { 'bundled-signs.onnx' } }
+        copy { from notice; into target; rename { 'bundled-signs-license.txt' } }
+        new File(target, 'bundled-signs.sha256').setText(actual + '\n', 'UTF-8')
+        logger.lifecycle('Road Vision: verified built-in traffic-sign model packaged.')
+    }
+}
 android {
     namespace 'sk.skycom.roadvision'
     compileSdk 35
@@ -21,9 +60,13 @@ android {
         }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets { main { assets.srcDir(signsAssets) } }
     androidResources { noCompress += ['onnx'] }
     packaging { jniLibs { useLegacyPackaging = true } }
 }
+tasks.named('preBuild').configure { dependsOn(prepareSigns) }
+// Explicit dependency for asset merging, including Android Studio builds.
+tasks.configureEach { if (name.startsWith('merge') && name.endsWith('Assets')) dependsOn(prepareSigns) }
 dependencies {
     implementation 'androidx.activity:activity:1.10.1'
     implementation 'androidx.camera:camera-core:1.4.2'

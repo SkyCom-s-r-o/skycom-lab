@@ -9,3 +9,6 @@ app/src/main/assets/*.txt
 *.keystore
 *.p12
 *.pfx
+
+# Local model review and preparation
+sign-model.local.properties

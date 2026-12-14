@@ -76,7 +76,7 @@ public final class MainActivity extends ComponentActivity {
     volatile float threshold=.55f,lightThreshold=.55f,signThreshold=.55f; volatile boolean detailLights=false; CheckBox detailLightBox; final ArrayList<View> compactHidden=new ArrayList<>(); final ArrayList<TextView[]> thresholdLabels=new ArrayList<>(); final ArrayList<SeekBar[]> thresholdSliders=new ArrayList<>(); volatile int generation=0;
     ImageView analyzed; TextView status; Button start,stop,video,photo,importModel; CheckBox roadBox,objBox,signBox,lightBox,nnBox;
     ProcessCameraProvider provider; Bitmap displayed;
-    File roadFile,signFile; volatile boolean signReady=false; volatile boolean objectReady=false,identityReady=false,identifyCars=false,schematic=false;
+    File roadFile,signFile; volatile String signOrigin=""; volatile boolean signReady=false; volatile boolean objectReady=false,identityReady=false,identifyCars=false,schematic=false;
     final ActivityResultLauncher<String> permission=registerForActivityResult(new ActivityResultContracts.RequestPermission(),ok->{if(ok)startCamera();else message("Kamera nepovolená.");});
     final ActivityResultLauncher<String[]> photoPicker=registerForActivityResult(new ActivityResultContracts.OpenDocument(),u->{if(u!=null){if(loading){Toast.makeText(this,"Modely sa načítavajú, skús znova.",Toast.LENGTH_SHORT).show();return;}stopSource();analyzePhoto(u);}});
     final ActivityResultLauncher<String[]> videoPicker=registerForActivityResult(new ActivityResultContracts.OpenDocument(),u->{if(u!=null){if(loading){Toast.makeText(this,"Modely sa načítavajú, skús znova.",Toast.LENGTH_SHORT).show();return;}stopSource();analyzeVideo(u);}});
@@ -87,11 +87,11 @@ public final class MainActivity extends ComponentActivity {
         int saved=getPreferences(MODE_PRIVATE).getInt("accelerator",0);accelerator=availableBackends.contains(saved)?saved:0;nnapi=accelerator==2;
         if(saved!=accelerator){getPreferences(MODE_PRIVATE).edit().putInt("accelerator",accelerator).apply();android.util.Log.w("RoadVision","Stored backend unavailable: "+saved+"; reset to CPU");}
         threshold=getPreferences(MODE_PRIVATE).getInt("threshold_objects",55)/100f;lightThreshold=getPreferences(MODE_PRIVATE).getInt("threshold_lights",55)/100f;signThreshold=getPreferences(MODE_PRIVATE).getInt("threshold_signs",55)/100f;
-        android.util.Log.i("RoadVision","QA6 startup: available="+RoadEngine.availableProviders()+" requested="+BACKENDS[accelerator]);
+        android.util.Log.i("RoadVision","QA7 startup: available="+RoadEngine.availableProviders()+" requested="+BACKENDS[accelerator]);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);locationManager=(LocationManager)getSystemService(LOCATION_SERVICE);getWindow().setStatusBarColor(0xff0b1220);getWindow().setNavigationBarColor(0xff0b1220);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff0b1220);root.setPadding(dp(12),dp(10),dp(12),dp(8));
         if(android.os.Build.VERSION.SDK_INT>=30)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets a=insets.getInsets(WindowInsets.Type.systemBars());if(displayMode==0)v.setPadding(dp(12)+a.left,dp(10)+a.top,dp(12)+a.right,dp(8)+a.bottom);else v.setPadding(0,0,0,0);return insets;});
-        TextView title=text("SKYCOM Road Vision · 0.6.3 QA6",22,0xff42e1c0);root.addView(title);compactHidden.add(title);
+        TextView title=text("SKYCOM Road Vision · 0.6.3 QA7",22,0xff42e1c0);root.addView(title);compactHidden.add(title);
         TextView warning=text("Výskumný prototyp, nie ADAS. Obsluha iba spolujazdcom alebo pri státí.",12,0xffe6c180);root.addView(warning);compactHidden.add(warning);
         Button identityButton=button("Identifikátor vozidiel · Vehicle Intelligence",v->{stopSource();startActivity(new Intent(this,VehicleActivity.class));});root.addView(identityButton);compactHidden.add(identityButton);
         LinearLayout bar=row();start=button("Kamera",v->requestCamera());stop=button("Stop",v->stopSource());photo=button("Foto",v->photoPicker.launch(new String[]{"image/*"}));video=button("Video",v->videoPicker.launch(new String[]{"video/*"}));
@@ -188,7 +188,7 @@ public final class MainActivity extends ComponentActivity {
         CheckBox[] sources={roadBox,objBox,signBox,lightBox,detailLightBox,identifyBox,gpsBox,recordBox,plateBox};List<CheckBox> copies=new ArrayList<>();
         for(CheckBox source:sources){CheckBox item=check(source.getText().toString(),source.isChecked(),v->{source.setChecked(v);if(replay){replayRevision++;replayDirty=true;cameraFrameReady=false;updateCameraLayers();}});copies.add(item);panel.addView(item);}
         panel.addView(button("Iba semafory",v->{onlyTrafficLights();for(int i=0;i<sources.length;i++)copies.get(i).setChecked(sources[i].isChecked());}));
-        TextView info=text(signReady?"Špecializovaný model značiek pripravený.":"Značky: iba STOP (YOLOX), plný model chýba.",12,0xffe6c180);panel.addView(info);
+        TextView info=text(signReady?"Model značiek: "+signOrigin:"Značky: iba STOP (YOLOX), plný model chýba.",12,0xffe6c180);panel.addView(info);
         String[] names={"Balanced · 1280 px","Fast · 960 px","Eco · 640 px"};RadioGroup group=new RadioGroup(this);for(int i=0;i<names.length;i++){RadioButton b=new RadioButton(this);b.setId(100+i);b.setText(names[i]);group.addView(b);if(captureLongEdge==new int[]{1280,960,640}[i])group.check(b.getId());}group.setOnCheckedChangeListener((g,id)->{if(id>=100&&id<=102){captureLongEdge=new int[]{1280,960,640}[id-100];quality.setSelection(id-100);if(replay){replayRevision++;replayDirty=true;}}});panel.addView(group);panel.addView(button("Akcelerátor: "+BACKENDS[accelerator],v->chooseAccelerator()));panel.addView(button("Performance monitor",v->showPerformance()));panel.addView(button("Importovať ONNX značiek",v->{if(loading){Toast.makeText(this,"Modely sa načítavajú.",Toast.LENGTH_SHORT).show();return;}modelPicker.launch(new String[]{"application/octet-stream","application/onnx","*/*"}); }));
         ScrollView s=new ScrollView(this);s.addView(panel);new AlertDialog.Builder(this).setTitle("AI funkcie · okamžité zmeny").setView(s).setPositiveButton("Hotovo",null).show();
     }
@@ -200,7 +200,7 @@ public final class MainActivity extends ComponentActivity {
     Button button(String t,View.OnClickListener l){Button b=new Button(this);b.setText(t);b.setAllCaps(false);b.setTextSize(13);b.setTextColor(0xffe8f0fa);android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();bg.setColor(0xff1a2a3a);bg.setCornerRadius(dp(12));b.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x3342e1c0),bg,null));b.setPadding(dp(4),0,dp(4),0);b.setOnClickListener(l);return b;}
     CheckBox check(String t,boolean b,Change change){CheckBox x=new CheckBox(this);x.setText(t);x.setTextSize(13);x.setChecked(b);x.setOnCheckedChangeListener((v,z)->change.set(z));return x;}
     void message(String s){if(!closed)runOnUiThread(()->{if(!closed)status.setText(s);});}
-    void buttons(){boolean ready=engine!=null&&!loading&&!closed;start.setEnabled(ready);photo.setEnabled(ready);video.setEnabled(ready);start.setAlpha(ready?1f:.45f);photo.setAlpha(ready?1f:.45f);video.setAlpha(ready?1f:.45f);stop.setAlpha(active?1f:.45f);refreshMenuLayout();stop.setEnabled(active);importModel.setEnabled(ready&&!active);nnBox.setEnabled(ready&&!active);if(backend!=null)backend.setEnabled(!loading&&!closed);if(backendState!=null)backendState.setText(backendReport());signState.setText(signReady?"Model značiek: načítaný":(objectReady?"Značky: iba STOP – importuj špecializovaný ONNX":"Model značiek: CHÝBA – importuj ONNX v nastaveniach"));signState.setTextColor(signReady?0xff42e1c0:0xffffb86b);if(fullMode!=null){fullMode.setEnabled(true);fullStop.setEnabled(active);}showLog.setEnabled(log.size()>0&&!active);exportCsv.setEnabled(log.size()>0&&!active);clearLog.setEnabled(log.size()>0&&!active);}
+    void buttons(){boolean ready=engine!=null&&!loading&&!closed;start.setEnabled(ready);photo.setEnabled(ready);video.setEnabled(ready);start.setAlpha(ready?1f:.45f);photo.setAlpha(ready?1f:.45f);video.setAlpha(ready?1f:.45f);stop.setAlpha(active?1f:.45f);refreshMenuLayout();stop.setEnabled(active);importModel.setEnabled(ready&&!active);nnBox.setEnabled(ready&&!active);if(backend!=null)backend.setEnabled(!loading&&!closed);if(backendState!=null)backendState.setText(backendReport());signState.setText(signReady?"Model značiek: "+signOrigin:(objectReady?"Značky: iba STOP – importuj špecializovaný ONNX":"Model značiek: CHÝBA – importuj ONNX v nastaveniach"));signState.setTextColor(signReady?0xff42e1c0:0xffffb86b);if(fullMode!=null){fullMode.setEnabled(true);fullStop.setEnabled(active);}showLog.setEnabled(log.size()>0&&!active);exportCsv.setEnabled(log.size()>0&&!active);clearLog.setEnabled(log.size()>0&&!active);}
     void copyAsset(String name,File dest)throws Exception{
         if(dest.isFile()&&dest.length()>1024)return;
         File tmp=new File(dest.getParentFile(),dest.getName()+".tmp");
@@ -208,15 +208,51 @@ public final class MainActivity extends ComponentActivity {
         if(!tmp.renameTo(dest))throw new IOException("Cannot install asset");
     }
     static void copy(InputStream in,OutputStream out,long max)throws Exception{if(in==null)throw new IOException("File unavailable");byte[] b=new byte[65536];long total=0;int n;while((n=in.read(b))!=-1){total+=n;if(total>max)throw new IOException("File too large");out.write(b,0,n);}}
+    // Generated APK assets are separate from user-imported signs.onnx.
+    File installBundledSigns() throws Exception {
+        String digest;
+        try(InputStream in=getAssets().open("bundled-signs.sha256")){
+            digest=new String(in.readAllBytes(),StandardCharsets.UTF_8).trim().toLowerCase(Locale.ROOT);
+        }catch(FileNotFoundException missing){return null;}
+        if(!digest.matches("[a-f0-9]{64}"))throw new IOException("Invalid bundled sign fingerprint");
+        File dest=new File(getFilesDir(),"bundled-signs-"+digest+".onnx");
+        if(dest.isFile()&&digest.equals(sha256(dest)))return dest;
+        File tmp=new File(getFilesDir(),"bundled-signs.tmp");
+        try{
+            try(InputStream in=getAssets().open("bundled-signs.onnx");OutputStream out=new FileOutputStream(tmp)){copy(in,out,100L*1024*1024);}
+            if(!digest.equals(sha256(tmp)))throw new IOException("Bundled sign SHA-256 mismatch");
+            java.nio.file.Files.move(tmp.toPath(),dest.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return dest;
+        }finally{if(tmp.exists())tmp.delete();}
+    }
+    static String sha256(File file)throws Exception{
+        java.security.MessageDigest md=java.security.MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new FileInputStream(file)){byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)md.update(buf,0,n);}
+        StringBuilder s=new StringBuilder();for(byte v:md.digest())s.append(String.format(Locale.ROOT,"%02x",v&255));return s.toString();
+    }
+    String loadSignPack(RoadEngine next,int accel)throws Exception{
+        // An existing custom model has priority; an invalid custom model must not hide a valid built-in one.
+        if(signFile.isFile()){
+            try{next.loadSigns(signFile.getAbsolutePath(),accel);return "vlastný ONNX";}
+            catch(Exception|LinkageError bad){android.util.Log.w("RoadVision","Custom sign model rejected; trying bundled pack",bad);}
+        }
+        File bundled=installBundledSigns();
+        if(bundled!=null){next.loadSigns(bundled.getAbsolutePath(),accel);return "pribalený ONNX · SHA-256 OK";}
+        // Maintain compatibility with old local development builds that included a raw asset.
+        try(InputStream check=getAssets().open("signs.onnx")){
+            File legacy=new File(getFilesDir(),"legacy-bundled-signs.onnx");
+            copyAsset("signs.onnx",legacy);next.loadSigns(legacy.getAbsolutePath(),accel);return "lokálny ONNX asset (bez manifestu)";
+        }catch(FileNotFoundException missing){throw new IOException("Špecializovaný model nie je pribalený ani importovaný");}
+    }
     void loadModels(){if(loading||closed)return;loading=true;buttons();refreshFullStats();final int accel=accelerator;worker.execute(()->{
         RoadEngine next=null;boolean success=false;boolean objLoaded=false,idLoaded=false,signLoaded=false;String failure="";
         try{message("Načítavam YOLOP…");android.util.Log.i("RoadVision","Model reload start: "+BACKENDS[accel]);copyAsset("yolop.onnx",roadFile);next=new RoadEngine();next.configureNativeLibraries(getApplicationInfo().nativeLibraryDir);next.loadRoad(roadFile.getAbsolutePath(),accel);
             String extras="";
             try{message("Načítavam YOLOX…");File obj=new File(getFilesDir(),"yolox-nano.onnx");copyAsset("yolox-nano.onnx",obj);next.loadObjects(obj.getAbsolutePath(),accel);objLoaded=true;}catch(Exception|LinkageError e){extras+="\nYOLOX: "+e.getMessage();}
             try{message("Načítavam AutoVision…");next.loadIdentity(this);idLoaded=true;}catch(Exception|LinkageError e){extras+="\nAutoVision: "+e.getMessage();}
-            String signStatus;
-            try{copyAsset("signs.onnx",signFile);next.loadSigns(signFile.getAbsolutePath(),accel);signLoaded=true;signStatus="Model značiek pripravený.";}catch(Exception|LinkageError e){signStatus="Značky: "+e.getMessage()+" · importuj kompatibilný ONNX.";}
-            RoadEngine old=engine;engine=next;next=null;objectReady=objLoaded;identityReady=idLoaded;signReady=signLoaded;loadedAccelerator=accel;success=true;if(old!=null)try{old.close();}catch(Exception ignored){}message("Pripravené · "+signStatus+extras+"\nQNN/NNAPI sú experimentálne; skutočné priradenie uzlov ukáže profilovanie.");
+            String signStatus,origin="";
+            try{origin=loadSignPack(next,accel);signLoaded=true;signStatus="Model značiek pripravený · "+origin;}catch(Exception|LinkageError e){signStatus="Značky: "+e.getMessage()+" · STOP fallback.";android.util.Log.w("RoadVision","Sign model unavailable",e);}
+            RoadEngine old=engine;engine=next;next=null;objectReady=objLoaded;identityReady=idLoaded;signReady=signLoaded;signOrigin=origin;loadedAccelerator=accel;success=true;if(old!=null)try{old.close();}catch(Exception ignored){}message("Pripravené · "+signStatus+extras+"\nQNN/NNAPI sú experimentálne; skutočné priradenie uzlov ukáže profilovanie.");
         }catch(Exception|LinkageError e){if(next!=null)try{next.close();}catch(Exception ignored){}failure=e.getClass().getSimpleName()+": "+e.getMessage();android.util.Log.e("RoadVision","Model reload failed",e);message("Model: "+failure);}
         finally{final boolean ok=success;final String why=failure;runOnUiThread(()->{loading=false;if(closed)return;if(ok){android.util.Log.i("RoadVision","Model reload complete: "+BACKENDS[accel]);getPreferences(MODE_PRIVATE).edit().putInt("accelerator",accel).apply();loadIssue="";}else{loadIssue="Načítanie zlyhalo: "+why;if(loadedAccelerator>=0){accelerator=loadedAccelerator;syncBackendSelection();}Toast.makeText(this,loadIssue,Toast.LENGTH_LONG).show();}replayDirty=true;buttons();refreshFullStats();if(resumeReplayAfterLoad){resumeReplayAfterLoad=false;if(replay&&player.ready()&&!player.playing())player.toggle();}});}
     });}
@@ -280,7 +316,7 @@ public final class MainActivity extends ComponentActivity {
     void loadExternal(Uri uri){if(loading||engine==null)return;loading=true;buttons();worker.execute(()->{
         File tmp=new File(getFilesDir(),"imported-signs.onnx");try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(tmp)){copy(in,out,100L*1024*1024);}
         catch(Exception e){message("Import: "+e.getMessage());loading=false;runOnUiThread(()->{if(!closed)buttons();});return;}
-        try{try(RoadEngine validation=new RoadEngine()){validation.loadSigns(tmp.getAbsolutePath(),0);}java.nio.file.Files.move(tmp.toPath(),signFile.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);engine.loadSigns(signFile.getAbsolutePath(),accelerator);signReady=true;message("Vlastný ONNX model značiek načítaný.");}catch(Exception e){message("Import: "+e.getMessage());}finally{loading=false;runOnUiThread(()->{if(!closed)buttons();});}
+        try{try(RoadEngine validation=new RoadEngine()){validation.loadSigns(tmp.getAbsolutePath(),0);}java.nio.file.Files.move(tmp.toPath(),signFile.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);engine.loadSigns(signFile.getAbsolutePath(),accelerator);signReady=true;signOrigin="vlastný ONNX";message("Vlastný ONNX model značiek načítaný.");}catch(Exception e){message("Import: "+e.getMessage());}finally{loading=false;runOnUiThread(()->{if(!closed)buttons();});}
     });}
     boolean locationAllowed(){return ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED||ContextCompat.checkSelfPermission(this,Manifest.permission.ACCESS_COARSE_LOCATION)==PackageManager.PERMISSION_GRANTED;}
     void startLocation(boolean ask){if(!gps||!live||gpsSubscribed||locationManager==null)return;if(!locationAllowed()){if(ask)locationPermission.launch(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION});return;}

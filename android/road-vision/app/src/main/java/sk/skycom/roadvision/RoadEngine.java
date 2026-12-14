@@ -113,8 +113,8 @@ final class RoadEngine implements AutoCloseable {
         try{
             TensorInfo info=(TensorInfo)next.session.getOutputInfo().get(next.output).getInfo();
             long[] shape=info.getShape();
-            if(shape.length!=3||shape[0]!=1||shape[1]<5||shape[1]>512||shape[2]<=shape[1])throw new IllegalArgumentException("Expected YOLOv8/v11 detect [1,4+classes,N], no NMS");
-            if(next.labels.size()!=(int)shape[1]-4||!java.util.stream.IntStream.range(0,(int)shape[1]-4).allMatch(next.labels::containsKey))throw new IllegalArgumentException("ONNX metadata must contain all class names.");
+            if(info.type!=OnnxJavaType.FLOAT||next.session.getInputNames().size()!=1||next.session.getOutputNames().size()!=1||shape.length!=3||shape[0]!=1||shape[1]<5||shape[1]>512||shape[2]<=shape[1]||shape[2]>100000)throw new IllegalArgumentException("Expected one FP32 YOLO detect output [1,4+classes,N], no NMS");
+            if(next.labels.size()!=(int)shape[1]-4||!java.util.stream.IntStream.range(0,(int)shape[1]-4).allMatch(i->next.labels.containsKey(i)&&!next.labels.get(i).trim().isEmpty()))throw new IllegalArgumentException("ONNX metadata must contain all class names.");
         }catch(Exception e){next.close();throw e;}
         if(signs!=null)signs.close();signs=next;
     }
