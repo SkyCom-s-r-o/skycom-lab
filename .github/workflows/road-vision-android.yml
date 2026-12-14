@@ -11,7 +11,7 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: android/road-vision
@@ -116,11 +116,28 @@ jobs:
           RV_MODE: ${{ steps.signing.outputs.mode }}
         run: |
           set -euo pipefail
+          args=(--no-daemon --console=plain)
           if [[ "$RV_MODE" == test ]]; then
-            gradle --no-daemon -ProadVisionTestBuild=true :app:testDebugUnitTest :app:assembleDebug
-          else
-            gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+            args+=(-ProadVisionTestBuild=true)
           fi
+          args+=(:app:testDebugUnitTest :app:assembleDebug)
+          log="$RUNNER_TEMP/road-vision-gradle.log"
+          for attempt in 1 2 3; do
+            if gradle "${args[@]}" 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -Eiq 'Received status code (429|502|503|504)|Too Many Requests|Read timed out|Connect timed out|Connection reset' "$log"; then
+              echo "::error::Gradle failed with a non-transient error. See log."
+              exit 1
+            fi
+            if [[ "$attempt" == 3 ]]; then
+              echo "::error::Dependency repository remained unavailable after 3 attempts."
+              exit 1
+            fi
+            delay=$((attempt * 60))
+            echo "::warning::Transient dependency download failure; retry $((attempt + 1))/3 after ${delay}s."
+            sleep "$delay"
+          done
       - name: Sign and verify APK with persistent project key
         if: steps.signing.outputs.mode == 'stable'
         env:

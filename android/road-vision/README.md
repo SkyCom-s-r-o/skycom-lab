@@ -72,3 +72,6 @@ Adds optional Android native library declarations for libcdsprpc.so and libOpenC
 ### CI test build when signing is not configured
 
 When all three persistent signing settings are absent, CI builds a separate `sk.skycom.roadvision.test` debug app, launcher label `Road Vision TEST`, artifact `SKYCOM-Road-Vision-TEST`. It installs alongside the regular application and uses a separate data directory. Its transient debug certificate may require uninstalling the TEST app before installing another test build. This is not a regular update. A partially configured signing setup or certificate mismatch still fails closed; when all three settings exist, only the regular persistently signed APK is published. Both paths verify APK signature and application ID before upload. To enable normal upgrades, complete the one-time signing setup above.
+
+
+CI retries Gradle up to three times only for recognized transient repository/network errors (HTTP 429/502/503/504, timeouts, resets), with 60/120-second backoff. Other errors fail immediately; existing dependency versions, signing checks and APK verification are unchanged.
