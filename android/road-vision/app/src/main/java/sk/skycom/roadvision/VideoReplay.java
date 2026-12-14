@@ -27,6 +27,8 @@ final class VideoReplay {
     private boolean prepared,dragging,seeking,ended,hasFrame,wantPlay,diagnostics;
     private int duration,videoW,videoH; private long analyzed=-1,frameSerial=0,capturedSerial=-1,lastClockUpdate=0,restorePosition=0,queuedSeek=-1;
     private float rate=1f;
+    private int speedIndex=3;
+    private java.util.function.IntConsumer speedChanged=index->{};
     private static final String[] SPEED_LABELS={"0.25×","0.5×","0.75×","1×","1.5×","2×"};
     private static final float[] RATES={.25f,.5f,.75f,1f,1.5f,2f};
     private Runnable invalidate=()->{},sample=()->{},clockChanged=()->{}; private Consumer<String> error=x->{};
@@ -51,12 +53,13 @@ final class VideoReplay {
         for(MaterialButton button:new MaterialButton[]{back,play,forward,stop,speed}){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,RoadVisionUi.dp(c,48),1);p.setMargins(RoadVisionUi.dp(c,2),0,RoadVisionUi.dp(c,2),0);row.addView(button,p);}
         controls.addView(clock);controls.addView(timeline,new LinearLayout.LayoutParams(-1,RoadVisionUi.dp(c,48)));controls.addView(row);controls.addView(aiTime);controls.setVisibility(View.GONE);enableControls(false);
     }
+    void restoreSpeed(int index,java.util.function.IntConsumer listener){speedIndex=index>=0&&index<RATES.length?index:3;rate=RATES[speedIndex];speed.setText(SPEED_LABELS[speedIndex]);speedChanged=listener;}
     void setClockChanged(Runnable listener){clockChanged=listener;}
     void setDiagnostics(boolean enabled){diagnostics=enabled;aiTime.setVisibility(View.GONE); /* timestamps are displayed in the optional stage overlay */}
     private void enableControls(boolean value){for(MaterialButton b:new MaterialButton[]{back,play,forward,stop,speed})b.setEnabled(value);timeline.setEnabled(value);}
     private void updateClock(long ms){clock.setText(time(ms)+" / "+time(duration));timeline.setValue(duration>0?Math.max(0,Math.min(1000,ms*1000f/duration)):0);}
     private void updatePlayIcon(){play.setIconResource(wantPlay?R.drawable.rv_pause:R.drawable.rv_play);play.setContentDescription(wantPlay?"Pozastaviť":"Prehrať");}
-    void open(Uri uri,Runnable invalidated,Runnable sampler,Consumer<String> onError){close();source=uri;invalidate=invalidated;sample=sampler;error=onError;wantPlay=true;rate=1;speed.setText("1×");clock.setText("Načítavam video…");aiTime.setText("AI: čakám na snímku");texture.setVisibility(View.VISIBLE);controls.setVisibility(View.VISIBLE);updatePlayIcon();if(texture.isAvailable())prepare(texture.getSurfaceTexture());handler.post(tick);}
+    void open(Uri uri,Runnable invalidated,Runnable sampler,Consumer<String> onError){close();source=uri;invalidate=invalidated;sample=sampler;error=onError;wantPlay=true;rate=RATES[speedIndex];speed.setText(SPEED_LABELS[speedIndex]);clock.setText("Načítavam video…");aiTime.setText("AI: čakám na snímku");texture.setVisibility(View.VISIBLE);controls.setVisibility(View.VISIBLE);updatePlayIcon();if(texture.isAvailable())prepare(texture.getSurfaceTexture());handler.post(tick);}
     private void prepare(SurfaceTexture t){
         if(media!=null||source==null||t==null)return;
         try{surface=new Surface(t);MediaPlayer m=new MediaPlayer();media=m;m.setDataSource(context,source);m.setSurface(surface);
@@ -75,7 +78,7 @@ final class VideoReplay {
     void toggle(){if(!prepared||media==null)return;try{if(wantPlay){wantPlay=false;if(playing())media.pause();invalidate.run();}else{wantPlay=true;if(ended)seek(0);else if(!seeking){media.start();applyRate();}}updatePlayIcon();}catch(Exception e){error.accept("Prehrávanie: "+e.getMessage());}}
     void stopPlayback(){if(!prepared||media==null)return;try{wantPlay=false;if(playing())media.pause();updatePlayIcon();seek(0);}catch(Exception e){error.accept("Stop: "+e.getMessage());}}
     void seek(long value){if(!prepared||media==null)return;long target=ReplayPolicy.clampSeek(value,duration);if(seeking){queuedSeek=target;return;}try{if(!ended&&hasFrame&&Math.abs(position()-target)<2){invalidate.run();updateClock(target);return;}seeking=true;hasFrame=false;analyzed=-1;aiTime.setText("AI: čakám po posune");invalidate.run();media.seekTo(target,MediaPlayer.SEEK_CLOSEST);}catch(Exception e){seeking=false;error.accept("Posun: "+e.getMessage());}}
-    private void chooseSpeed(){int selected=3;for(int i=0;i<RATES.length;i++)if(RATES[i]==rate)selected=i;new MaterialAlertDialogBuilder(context).setTitle("Rýchlosť prehrávania").setSingleChoiceItems(SPEED_LABELS,selected,(d,w)->{rate=RATES[w];speed.setText(SPEED_LABELS[w]);applyRate();d.dismiss();}).setNegativeButton("Zavrieť",null).show();}
+    private void chooseSpeed(){new MaterialAlertDialogBuilder(context).setTitle("Rýchlosť prehrávania").setSingleChoiceItems(SPEED_LABELS,speedIndex,(d,w)->{speedIndex=w;rate=RATES[w];speed.setText(SPEED_LABELS[w]);speedChanged.accept(w);applyRate();d.dismiss();}).setNegativeButton("Zavrieť",null).show();}
     private void applyRate(){if(!prepared||media==null)return;try{if(!playing())return;media.setPlaybackParams(new PlaybackParams().setSpeed(rate).setPitch(1f));}catch(Exception e){Toast.makeText(context,"Rýchlosť nepodporovaná dekodérom",Toast.LENGTH_SHORT).show();}}
     Bitmap capture(int maxEdge,boolean force){if(!ready()||videoW<=0||videoH<=0||!texture.isAvailable()||(!force&&capturedSerial==frameSerial))return null;int[] size=ReplayPolicy.fit(videoW,videoH,maxEdge);Bitmap b=texture.getBitmap(size[0],size[1]);if(b!=null)capturedSerial=frameSerial;return b;}
     void setAnalyzed(long ms){analyzed=ms;}

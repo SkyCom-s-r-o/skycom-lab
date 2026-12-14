@@ -64,6 +64,8 @@ public final class MainActivity extends AppCompatActivity {
     PreviewView previewView; Preview preview; ImageAnalysis analysis;
     LinearLayout root,body,mediaColumn,playerActions,sourceBar; ScrollView settingsScroll; MaterialToolbar toolbar; FrameLayout displayStage; TextView emptyState,diagnosticBottom; MaterialButton fullToggle,screenshotButton; MaterialButtonToggleGroup modeGroup; int rawId,aiId,schemeId; boolean fullscreenMode=false,controlsVisible=true,diagnostics=false,syncMode=false; final ExecutorService screenshotWorker=Executors.newSingleThreadExecutor();
     TextView fullStats,signState; MaterialSwitch identifyBox,diagnosticsSwitch; Spinner quality; long lastUiFrame=0,lastSummaryAt=0; double renderedFps=0; volatile int captureLongEdge=1280; volatile boolean aiFault=false; boolean cameraFrameReady=false; String cameraProblem="";
+    private android.content.SharedPreferences settings;
+    private int preferredView=1; // 0=RAW, 1=AI, 2=2D; separate from effective display mode
     volatile int displayMode=1; volatile int accelerator=0,loadedAccelerator=-1,modelRevision=0; Spinner backend; TextView backendState; String loadIssue=""; boolean resumeReplayAfterLoad=false; boolean sourceAiDisabled=false;
     static final String[] BACKENDS={"CPU","Qualcomm QNN HTP","NNAPI"};
     final ArrayList<Integer> availableBackends=new ArrayList<>();
@@ -95,19 +97,21 @@ public final class MainActivity extends AppCompatActivity {
     @Override public void onCreate(Bundle b){
         super.onCreate(b);DynamicColors.applyToActivityIfAvailable(this);WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
         availableBackends.add(0);if(RoadEngine.hasQnn())availableBackends.add(1);if(RoadEngine.hasNnapi())availableBackends.add(2);
-        int saved=getPreferences(MODE_PRIVATE).getInt("accelerator",0);accelerator=availableBackends.contains(saved)?saved:0;nnapi=accelerator==2;
-        if(saved!=accelerator){getPreferences(MODE_PRIVATE).edit().putInt("accelerator",accelerator).apply();android.util.Log.w("RoadVision","Stored backend unavailable: "+saved+"; reset to CPU");}
-        threshold=getPreferences(MODE_PRIVATE).getInt("threshold_objects",35)/100f;lightThreshold=getPreferences(MODE_PRIVATE).getInt("threshold_lights",60)/100f;signThreshold=getPreferences(MODE_PRIVATE).getInt("threshold_signs",55)/100f;
-        android.util.Log.i("RoadVision","QA13 startup: available="+RoadEngine.availableProviders()+" requested="+BACKENDS[accelerator]);
+        settings=getPreferences(MODE_PRIVATE); // retain existing QA preference file and keys
+        restoreSettings();
+        int saved=settingInt("accelerator",0);accelerator=availableBackends.contains(saved)?saved:0;nnapi=accelerator==2;
+        if(saved!=accelerator){settings.edit().putInt("accelerator",accelerator).apply();android.util.Log.w("RoadVision","Stored backend unavailable: "+saved+"; reset to CPU");}
+
+        android.util.Log.i("RoadVision","QA14 startup: available="+RoadEngine.availableProviders()+" requested="+BACKENDS[accelerator]);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         locationManager=(LocationManager)getSystemService(LOCATION_SERVICE);
-        diagnostics=getPreferences(MODE_PRIVATE).getBoolean("diagnostics_overlay",false);
+
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(RoadVisionUi.surface(this));
         ViewCompat.setOnApplyWindowInsetsListener(root,(view,insets)->{
             androidx.core.graphics.Insets a=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
             view.setPadding(a.left,a.top,a.right,a.bottom);return insets;
         });
-        toolbar=new MaterialToolbar(this);toolbar.setTitle("SKYCOM Road Vision");toolbar.setSubtitle("0.6.3 QA13 · offline AI");root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
+        toolbar=new MaterialToolbar(this);toolbar.setTitle("SKYCOM Road Vision");toolbar.setSubtitle("0.6.3 QA14 · offline AI");root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
         sourceBar=row();sourceBar.setPadding(dp(12),0,dp(12),dp(4));
         start=button("Kamera",v->requestCamera());photo=button("Foto",v->photoPicker.launch(new String[]{"image/*"}));video=RoadVisionUi.primary(this,"Video",v->videoPicker.launch(new String[]{"video/*"}));
         for(Button bt:new Button[]{start,photo,video})addWeighted(sourceBar,bt);
@@ -119,7 +123,7 @@ public final class MainActivity extends AppCompatActivity {
         displayStage=new FrameLayout(this);displayStage.setBackgroundColor(android.graphics.Color.BLACK);mediaColumn.addView(displayStage,new LinearLayout.LayoutParams(-1,0,1));
         previewView=new PreviewView(this);previewView.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);previewView.setScaleType(PreviewView.ScaleType.FIT_CENTER);previewView.setVisibility(View.GONE);
         displayStage.addView(previewView,new FrameLayout.LayoutParams(-1,-1));
-        player=new VideoReplay(this);player.setClockChanged(()->{if(diagnostics)refreshFullStats();});displayStage.addView(player.texture,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        player=new VideoReplay(this);player.restoreSpeed(settingInt("playback_speed_index",3),index->saveInt("playback_speed_index",index));player.setClockChanged(()->{if(diagnostics)refreshFullStats();});displayStage.addView(player.texture,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         displayStage.addOnLayoutChangeListener((vv,l,t,rr,bb,ol,ot,orr,obb)->player.fit());
         analyzed=new ImageView(this);analyzed.setScaleType(ImageView.ScaleType.FIT_CENTER);analyzed.setBackgroundColor(android.graphics.Color.BLACK);analyzed.setContentDescription("Analyzovaná snímka");analyzed.setVisibility(View.GONE);displayStage.addView(analyzed,new FrameLayout.LayoutParams(-1,-1));
         emptyState=new TextView(this);emptyState.setText("Otvoriť video, fotografiu alebo kameru");emptyState.setTextColor(0xffe2e2e2);emptyState.setTextSize(15);emptyState.setGravity(Gravity.CENTER);displayStage.addView(emptyState,new FrameLayout.LayoutParams(-1,-1));
@@ -134,7 +138,7 @@ public final class MainActivity extends AppCompatActivity {
         rawId=View.generateViewId();aiId=View.generateViewId();schemeId=View.generateViewId();
         int[] modeIds={rawId,aiId,schemeId};String[] modeNames={"RAW","AI","2D"};
         for(int i=0;i<3;i++){MaterialButton bt=RoadVisionUi.segment(this,modeNames[i]);bt.setId(modeIds[i]);modeGroup.addView(bt,new LinearLayout.LayoutParams(0,dp(48),1));}
-        modeGroup.check(aiId);modeGroup.addOnButtonCheckedListener((group,id,checked)->{if(!checked||syncMode)return;schematic=id==schemeId;setDisplayMode(id==rawId?2:1);});
+        modeGroup.check(schematic?schemeId:aiId);modeGroup.addOnButtonCheckedListener((group,id,checked)->{if(!checked||syncMode)return;preferredView=id==rawId?0:id==schemeId?2:1;saveInt("preferred_view",preferredView);applyPreferredView(live||replay);});
         playerActions.addView(modeGroup,new LinearLayout.LayoutParams(0,dp(48),1));
         screenshotButton=RoadVisionUi.icon(this,R.drawable.rv_capture,"Uložiť snímku",view->captureScreenshot());
         fullToggle=RoadVisionUi.icon(this,R.drawable.rv_fullscreen,"Celá obrazovka",view->setFullscreen(!fullscreenMode));
@@ -144,21 +148,22 @@ public final class MainActivity extends AppCompatActivity {
         settingsScroll=new ScrollView(this);settingsScroll.setFillViewport(true);settingsScroll.setClipToPadding(false);settingsScroll.setPadding(dp(12),dp(8),dp(12),dp(12));
         LinearLayout cfg=new LinearLayout(this);cfg.setOrientation(LinearLayout.VERTICAL);settingsScroll.addView(cfg);body.addView(settingsScroll,new LinearLayout.LayoutParams(-1,0,1f));
         LinearLayout detection=RoadVisionUi.section(this,cfg,"AI detekcia","Vyber moduly, ktoré majú bežať.");
-        roadBox=check("Jazdné pruhy a cesta",true,v->{road=v;invalidateAiFeatures();});detection.addView(roadBox);
-        objBox=check("Vozidlá a objekty",true,v->{objects=v;invalidateAiFeatures();});detection.addView(objBox);
-        lightBox=check("Semafory a farba",true,v->{trafficLights=v;invalidateAiFeatures();});detection.addView(lightBox);
-        signBox=check("Dopravné značky",true,v->{signs=v;invalidateAiFeatures();});detection.addView(signBox);
-        detailLightBox=check("Detail semaforov · druhý prechod",false,v->{detailLights=v;invalidateAiFeatures();});detection.addView(detailLightBox);
-        identifyBox=check("Značka a model automobilu",false,v->{identifyCars=v;invalidateAiFeatures();});detection.addView(identifyBox);
+        roadBox=check("Jazdné pruhy a cesta",road,v->{road=v;saveBool("ai_road",v);invalidateAiFeatures();});detection.addView(roadBox);
+        objBox=check("Vozidlá a objekty",objects,v->{objects=v;saveBool("ai_objects",v);invalidateAiFeatures();});detection.addView(objBox);
+        lightBox=check("Semafory a farba",trafficLights,v->{trafficLights=v;saveBool("ai_lights",v);invalidateAiFeatures();});detection.addView(lightBox);
+        signBox=check("Dopravné značky",signs,v->{signs=v;saveBool("ai_signs",v);invalidateAiFeatures();});detection.addView(signBox);
+        detailLightBox=check("Detail semaforov · druhý prechod",detailLights,v->{detailLights=v;saveBool("ai_detail_lights",v);invalidateAiFeatures();});detection.addView(detailLightBox);
+        identifyBox=check("Značka a model automobilu",identifyCars,v->{identifyCars=v;saveBool("ai_identify",v);invalidateAiFeatures();});detection.addView(identifyBox);
         detection.addView(button("Iba semafory",v->onlyTrafficLights()));
         LinearLayout sensitivity=RoadVisionUi.section(this,cfg,"Citlivosť","Samostatné prahy; zmena prepočíta pozastavenú snímku.");sensitivity.addView(thresholdControls());
         LinearLayout performance=RoadVisionUi.section(this,cfg,"Výkon a zobrazenie","Nastavenia akcelerácie a diagnostika.");
         quality=new Spinner(this);quality.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Balanced · 1280 px","Fast · 960 px","Eco · 640 px"}));
-        quality.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> a,View v,int p,long id){int n=new int[]{1280,960,640}[p];if(n!=captureLongEdge){captureLongEdge=n;invalidateAiFeatures();}}public void onNothingSelected(AdapterView<?> a){}});
+        quality.setSelection(captureLongEdge==640?2:captureLongEdge==960?1:0);
+        quality.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> a,View v,int p,long id){int n=new int[]{1280,960,640}[p];if(n!=captureLongEdge){captureLongEdge=n;saveInt("capture_long_edge",n);invalidateAiFeatures();}}public void onNothingSelected(AdapterView<?> a){}});
         performance.addView(text("Maximálne rozlíšenie snímky",13,0));performance.addView(quality,new LinearLayout.LayoutParams(-1,dp(48)));
         backend=new Spinner(this);backend.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,backendLabels()));syncBackendSelection();performance.addView(text("AI akcelerátor",13,0));performance.addView(backend,new LinearLayout.LayoutParams(-1,dp(48)));
         backendState=text("Načítavam modely…",12,0);performance.addView(backendState);backend.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onItemSelected(AdapterView<?> a,View v,int pos,long id){if(pos>=0&&pos<availableBackends.size())switchAccelerator(availableBackends.get(pos));}public void onNothingSelected(AdapterView<?> a){}});
-        diagnosticsSwitch=check("Diagnostika vo videu",diagnostics,v->{diagnostics=v;getPreferences(MODE_PRIVATE).edit().putBoolean("diagnostics_overlay",v).apply();refreshFullStats();refreshMenuLayout();});performance.addView(diagnosticsSwitch);
+        diagnosticsSwitch=check("Diagnostika vo videu",diagnostics,v->{diagnostics=v;settings.edit().putBoolean("diagnostics_overlay",v).apply();refreshFullStats();refreshMenuLayout();});performance.addView(diagnosticsSwitch);
         performance.addView(button("Performance monitor",v->showPerformance()));
         LinearLayout models=RoadVisionUi.section(this,cfg,"AI modely","Lokálne modely a import vlastných značiek.");
         signState=text("Značky: načítavam model…",13,0);models.addView(signState);
@@ -166,9 +171,9 @@ public final class MainActivity extends AppCompatActivity {
         status=text("Načítavam lokálne modely…",12,0);status.setMaxLines(8);models.addView(status);
         models.addView(button("Vehicle Intelligence",v->{stopSource();startActivity(new Intent(this,VehicleActivity.class));}));
         LinearLayout logs=RoadVisionUi.section(this,cfg,"Záznam a súkromie","GPS a OCR iba pri živej kamere.");
-        gpsBox=check("GPS pri kamere",true,v->{gps=v;if(!v)stopLocation();else if(live)startLocation(true);});logs.addView(gpsBox);
-        recordBox=check("Zapisovať dopravné značky",true,v->recordSigns=v);logs.addView(recordBox);
-        plateBox=check("EČV · experimentálne OCR",false,v->{if(v&&!plates)new MaterialAlertDialogBuilder(this).setTitle("Lokálne čítanie EČV").setMessage("Iba na oprávnené testovanie. Dva zhodné OCR výsledky, jeden záznam na EČV v relácii. Môže obsahovať chyby a osobné údaje. Žiadny cloud ani identifikácia majiteľa.").setPositiveButton("Zapnúť",(dialog,w)->{plates=true;ocrStatus="OCR čaká na vozidlo";}).setNegativeButton("Nie",(dialog,w)->plateBox.setChecked(false)).setOnCancelListener(dialog->plateBox.setChecked(false)).show();else if(!v){plates=false;ocrStatus="EČV vypnuté";log.resetPending();}});logs.addView(plateBox);
+        gpsBox=check("GPS pri kamere",gps,v->{gps=v;saveBool("gps_enabled",v);if(!v)stopLocation();else if(live)startLocation(true);});logs.addView(gpsBox);
+        recordBox=check("Zapisovať dopravné značky",recordSigns,v->{recordSigns=v;saveBool("record_signs",v);});logs.addView(recordBox);
+        plateBox=check("EČV · experimentálne OCR",plates,v->{if(v&&!plates)new MaterialAlertDialogBuilder(this).setTitle("Lokálne čítanie EČV").setMessage("Iba na oprávnené testovanie. Dva zhodné OCR výsledky, jeden záznam na EČV v relácii. Môže obsahovať chyby a osobné údaje. Žiadny cloud ani identifikácia majiteľa.").setPositiveButton("Zapnúť",(dialog,w)->{plates=true;saveBool("plates_opt_in",true);ocrStatus="OCR čaká na vozidlo";}).setNegativeButton("Nie",(dialog,w)->plateBox.setChecked(false)).setOnCancelListener(dialog->plateBox.setChecked(false)).show();else if(!v){plates=false;saveBool("plates_opt_in",false);ocrStatus="EČV vypnuté";log.resetPending();}});logs.addView(plateBox);
         logSummary=text("Záznam: 0",12,0);logs.addView(logSummary);
         LinearLayout logBar=row();showLog=button("Detekcie",v->showEvents());exportCsv=button("CSV",v->exportEvents());clearLog=button("Vymazať",v->confirmClear());for(Button bt:new Button[]{showLog,exportCsv,clearLog})addWeighted(logBar,bt);logs.addView(logBar);
         TextView warning=text("Výskumný prototyp, nie ADAS. Obsluha iba pri státí alebo spolujazdcom.",12,0);warning.setPadding(dp(8),dp(12),dp(8),dp(12));cfg.addView(warning);
@@ -176,6 +181,29 @@ public final class MainActivity extends AppCompatActivity {
         setContentView(root);applyResponsiveLayout();refreshMenuLayout();ViewCompat.requestApplyInsets(root);
         roadFile=new File(getFilesDir(),"yolop.onnx");signFile=new File(getFilesDir(),"signs.onnx");
         loadModels();
+    }
+    private int settingInt(String key,int fallback){try{return settings.getInt(key,fallback);}catch(ClassCastException e){return fallback;}}
+    private boolean settingBool(String key,boolean fallback){try{return settings.getBoolean(key,fallback);}catch(ClassCastException e){return fallback;}}
+    private void saveInt(String key,int value){settings.edit().putInt(key,value).apply();}
+    private void saveBool(String key,boolean value){settings.edit().putBoolean(key,value).apply();}
+    private float restoredThreshold(String key,int fallback){return Math.max(10,Math.min(90,settingInt(key,fallback)))/100f;}
+    private void restoreSettings(){
+        threshold=restoredThreshold("threshold_objects",35);
+        lightThreshold=restoredThreshold("threshold_lights",60);
+        signThreshold=restoredThreshold("threshold_signs",55);
+        road=settingBool("ai_road",true);objects=settingBool("ai_objects",true);
+        trafficLights=settingBool("ai_lights",true);signs=settingBool("ai_signs",true);
+        detailLights=settingBool("ai_detail_lights",false);identifyCars=settingBool("ai_identify",false);
+        diagnostics=settingBool("diagnostics_overlay",false);
+        gps=settingBool("gps_enabled",true);recordSigns=settingBool("record_signs",true);
+        // Only a previously explicit positive consent is restored, not an unconfirmed dialog.
+        plates=settingBool("plates_opt_in",false);ocrStatus=plates?"OCR čaká na vozidlo":"EČV vypnuté";
+        int edge=settingInt("capture_long_edge",1280);captureLongEdge=edge==640||edge==960||edge==1280?edge:1280;
+        int view=settingInt("preferred_view",1);preferredView=view>=0&&view<=2?view:1;
+        schematic=preferredView==2;displayMode=1;
+    }
+    private void applyPreferredView(boolean rawAvailable){
+        schematic=preferredView==2;setDisplayMode(rawAvailable&&preferredView==0?2:1);
     }
     boolean hasSource(){return live||replay||active||displayed!=null;}
     void addWeighted(LinearLayout row,View v){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(48),1);lp.setMargins(dp(2),0,dp(2),0);row.addView(v,lp);}
@@ -273,7 +301,7 @@ public final class MainActivity extends AppCompatActivity {
     void setThresholdPercent(int type,int requested){
         int next=Math.max(10,Math.min(90,requested));if(next==thresholdPercent(type))return;
         if(type==0)threshold=next/100f;else if(type==1)lightThreshold=next/100f;else signThreshold=next/100f;
-        getPreferences(MODE_PRIVATE).edit().putInt(new String[]{"threshold_objects","threshold_lights","threshold_signs"}[type],next).apply();
+        settings.edit().putInt(new String[]{"threshold_objects","threshold_lights","threshold_signs"}[type],next).apply();
         for(TextView[] labels:thresholdLabels)labels[type].setText(thresholdText(type));
         for(Slider[] sliders:thresholdSliders)if(Math.round(sliders[type].getValue())!=next)sliders[type].setValue(next);
         invalidateAiFeatures();refreshFullStats();
@@ -367,10 +395,10 @@ public final class MainActivity extends AppCompatActivity {
             try{origin=loadSignPack(next,accel);signLoaded=true;signStatus="Model značiek pripravený · "+origin;}catch(Exception|LinkageError e){signStatus="Značky: "+e.getMessage()+" · STOP fallback.";android.util.Log.w("RoadVision","Sign model unavailable",e);}
             RoadEngine old=engine;engine=next;next=null;objectReady=objLoaded;identityReady=idLoaded;signReady=signLoaded;signOrigin=origin;loadedAccelerator=accel;success=true;if(old!=null)try{old.close();}catch(Exception ignored){}message("Pripravené · "+signStatus+extras+"\nQNN/NNAPI sú experimentálne; skutočné priradenie uzlov ukáže profilovanie.");
         }catch(Exception|LinkageError e){if(next!=null)try{next.close();}catch(Exception ignored){}failure=e.getClass().getSimpleName()+": "+e.getMessage();android.util.Log.e("RoadVision","Model reload failed",e);message("Model: "+failure);}
-        finally{final boolean ok=success;final String why=failure;runOnUiThread(()->{loading=false;if(closed)return;if(ok){android.util.Log.i("RoadVision","Model reload complete: "+BACKENDS[accel]);getPreferences(MODE_PRIVATE).edit().putInt("accelerator",accel).apply();loadIssue="";}else{loadIssue="Načítanie zlyhalo: "+why;if(loadedAccelerator>=0){accelerator=loadedAccelerator;syncBackendSelection();}Toast.makeText(this,loadIssue,Toast.LENGTH_LONG).show();}replayDirty=true;buttons();refreshFullStats();if(resumeReplayAfterLoad){resumeReplayAfterLoad=false;if(replay&&player.ready()&&!player.playing())player.toggle();}});}
+        finally{final boolean ok=success;final String why=failure;runOnUiThread(()->{loading=false;if(closed)return;if(ok){android.util.Log.i("RoadVision","Model reload complete: "+BACKENDS[accel]);settings.edit().putInt("accelerator",accel).apply();loadIssue="";}else{loadIssue="Načítanie zlyhalo: "+why;if(loadedAccelerator>=0){accelerator=loadedAccelerator;syncBackendSelection();}Toast.makeText(this,loadIssue,Toast.LENGTH_LONG).show();}replayDirty=true;buttons();refreshFullStats();if(resumeReplayAfterLoad){resumeReplayAfterLoad=false;if(replay&&player.ready()&&!player.playing())player.toggle();}});}
     });}
     void requestCamera(){if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)startCamera();else permission.launch(Manifest.permission.CAMERA);}
-    void startCamera(){if(loading||engine==null||closed)return;stopSource();active=true;live=true;sourceAiDisabled=false;aiFault=false;cameraFrameReady=false;cameraProblem="";lastOcr=0;lastFix=null;log.resetPending();int token=++generation;lastUiFrame=0;renderedFps=0;schematic=false;setDisplayMode(1);buttons();startLocation(false);
+    void startCamera(){if(loading||engine==null||closed)return;stopSource();active=true;live=true;sourceAiDisabled=false;aiFault=false;cameraFrameReady=false;cameraProblem="";lastOcr=0;lastFix=null;log.resetPending();int token=++generation;lastUiFrame=0;renderedFps=0;applyPreferredView(true);buttons();startLocation(false);
         var future=ProcessCameraProvider.getInstance(this);
         future.addListener(()->{if(closed||token!=generation)return;try{provider=future.get();provider.unbindAll();preview=new Preview.Builder().setTargetRotation(previewView.getDisplay()==null?0:previewView.getDisplay().getRotation()).build();preview.setSurfaceProvider(previewView.getSurfaceProvider());analysis=new ImageAnalysis.Builder().setTargetRotation(previewView.getDisplay()==null?0:previewView.getDisplay().getRotation()).setTargetResolution(new android.util.Size(1280,720)).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).build();
             analysis.setAnalyzer(cameraWorker,proxy->{boolean acquired=false,handedOff=false;Bitmap src=null;try{if(closed||!active||loading||token!=generation||aiFault||pendingUi.get()||!cameraBusy.compareAndSet(false,true))return;acquired=true;long at=System.currentTimeMillis();DetectionLog.Fix fix=currentFix();src=proxy.toBitmap();int edge=Math.max(src.getWidth(),src.getHeight()),limit=captureLongEdge;if(edge>limit){Bitmap small=Bitmap.createScaledBitmap(src,Math.max(1,Math.round(src.getWidth()*limit/(float)edge)),Math.max(1,Math.round(src.getHeight()*limit/(float)edge)),true);if(small!=src)src.recycle();src=small;}int rotate=proxy.getImageInfo().getRotationDegrees();if(rotate!=0){Matrix matrix=new Matrix();matrix.postRotate(rotate);Bitmap rotated=Bitmap.createBitmap(src,0,0,src.getWidth(),src.getHeight(),matrix,true);if(rotated!=src)src.recycle();src=rotated;}final Bitmap frame=src;final int rev=modelRevision;worker.execute(()->{try{if(loading||rev!=modelRevision){frame.recycle();return;}process(frame,token,at,fix,true);}catch(Exception|LinkageError e){if(rev==modelRevision&&!loading)cameraAnalysisError(token,e);}finally{cameraBusy.set(false);}});handedOff=true;}catch(Exception|LinkageError e){cameraAnalysisError(token,e);}finally{proxy.close();if(acquired&&!handedOff){if(src!=null&&!src.isRecycled())src.recycle();cameraBusy.set(false);}}});
@@ -393,12 +421,12 @@ public final class MainActivity extends AppCompatActivity {
     }
     void sourceError(int token,Exception e){android.util.Log.e("RoadVision","Source failed",e);runOnUiThread(()->{if(token==generation&&!closed){stopSource();setDisplayMode(0);status.setText("Analýza: "+e.getClass().getSimpleName()+" · "+e.getMessage());Toast.makeText(this,"Zdroj zlyhal: "+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show();}});}
     void stopSource(){active=false;live=false;replay=false;resumeReplayAfterLoad=false;replayRevision++;if(player!=null)player.close();if(replayBar!=null)replayBar.setVisibility(View.GONE);generation++;aiFault=false;cameraFrameReady=false;cameraProblem="";lastUiFrame=0;renderedFps=0;stopLocation();log.resetPending();if(analysis!=null)analysis.clearAnalyzer();if(provider!=null)provider.unbindAll();previewView.setVisibility(View.GONE);if(displayed!=null){analyzed.setImageDrawable(null);displayed.recycle();displayed=null;}lastMetrics="";if(!closed){updateCameraLayers();if(displayMode==2)setDisplayMode(1);refreshMenuLayout();updateLogSummary();refreshFullStats();buttons();}}
-    void analyzePhoto(Uri uri){if(loading||engine==null)return;schematic=false;active=true;int token=++generation;lastUiFrame=0;renderedFps=0;setDisplayMode(1);buttons();worker.execute(()->{
+    void analyzePhoto(Uri uri){if(loading||engine==null)return;active=true;int token=++generation;lastUiFrame=0;renderedFps=0;applyPreferredView(false);buttons();worker.execute(()->{
         try{ImageDecoder.Source s=ImageDecoder.createSource(getContentResolver(),uri);Bitmap b=ImageDecoder.decodeBitmap(s,(d,info,source)->{d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);int max=Math.max(info.getSize().getWidth(),info.getSize().getHeight());if(max>1280)d.setTargetSampleSize((int)Math.ceil(max/1280.0));});process(b,token);}catch(Exception e){sourceError(token,e);}finally{finishSource(token);}
     });}
     void analyzeVideo(Uri uri){
         if(loading||engine==null||closed)return;
-        active=true;replay=true;sourceAiDisabled=false;aiFault=false;cameraFrameReady=false;cameraProblem="";schematic=false;replayDirty=true;int token=++generation;replayRevision++;lastUiFrame=0;renderedFps=0;setDisplayMode(1);buttons();
+        active=true;replay=true;sourceAiDisabled=false;aiFault=false;cameraFrameReady=false;cameraProblem="";replayDirty=true;int token=++generation;replayRevision++;lastUiFrame=0;renderedFps=0;applyPreferredView(true);buttons();
         player.open(uri,()->{if(token!=generation||closed)return;replayRevision++;replayDirty=true;cameraFrameReady=false;aiFault=false;cameraProblem="";lastUiFrame=0;updateCameraLayers();refreshFullStats();},()->sampleReplay(token),err->{if(token==generation&&!closed)sourceError(token,new IOException(err));});
     }
     void sampleReplay(int token){
