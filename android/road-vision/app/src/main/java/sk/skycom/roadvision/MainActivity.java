@@ -52,7 +52,7 @@ public final class MainActivity extends ComponentActivity {
     LinearLayout root,displayStage,fullBar; final ArrayList<View> chrome=new ArrayList<>();
     Button fullscreen,fullMode,fullExit,fullStop; TextView fullStats,signState;
     int displayMode=0;
-    String lastMetrics="";
+    String lastMetrics=""; int lastEngineGeneration=-1; Button visualMode;
     TextView logSummary; CheckBox gpsBox,plateBox,recordBox; Button exportCsv,showLog,clearLog;
     LocationManager locationManager;
     boolean gpsSubscribed=false;
@@ -70,7 +70,7 @@ public final class MainActivity extends ComponentActivity {
     volatile float threshold=.35f; volatile int generation=0;
     ImageView analyzed; TextView status; Button start,stop,video,photo,importModel; CheckBox roadBox,objBox,signBox,nnBox;
     ProcessCameraProvider provider; Bitmap displayed;
-    File roadFile,signFile; volatile boolean signReady=false;
+    File roadFile,signFile; volatile boolean signReady=false; volatile boolean objectReady=false,identityReady=false,identifyCars=true,schematic=false;
     final ActivityResultLauncher<String> permission=registerForActivityResult(new ActivityResultContracts.RequestPermission(),ok->{if(ok)startCamera();else message("Kamera nepovolená.");});
     final ActivityResultLauncher<String[]> photoPicker=registerForActivityResult(new ActivityResultContracts.OpenDocument(),u->{if(u!=null)analyzePhoto(u);});
     final ActivityResultLauncher<String[]> videoPicker=registerForActivityResult(new ActivityResultContracts.OpenDocument(),u->{if(u!=null)analyzeVideo(u);});
@@ -88,13 +88,14 @@ public final class MainActivity extends ComponentActivity {
         displayStage=new LinearLayout(this);displayStage.setOrientation(LinearLayout.VERTICAL);displayStage.setBackgroundColor(0xff000000);root.addView(displayStage,new LinearLayout.LayoutParams(-1,0,1));
         displayStage.addView(previewView,new LinearLayout.LayoutParams(-1,0,2));
         analyzed=new ImageView(this);analyzed.setScaleType(ImageView.ScaleType.FIT_CENTER);analyzed.setBackgroundColor(0xff050910);analyzed.setContentDescription("Posledná analyzovaná snímka");displayStage.addView(analyzed,new LinearLayout.LayoutParams(-1,0,1));
-        fullscreen=button("Fullscreen AI",v->setDisplayMode(1));root.addView(fullscreen);
+        fullscreen=button("⛶ Fullscreen",v->setDisplayMode(1));root.addView(fullscreen);
         signState=text("Značky: načítavam model…",13,0xffe6c180);root.addView(signState);
         LinearLayout logBar=row();showLog=button("Detekcie",v->showEvents());exportCsv=button("CSV",v->exportEvents());clearLog=button("Vymazať",v->confirmClear());
         for(Button bt:new Button[]{showLog,exportCsv,clearLog})logBar.addView(bt,new LinearLayout.LayoutParams(0,dp(44),1));root.addView(logBar);
         logSummary=text("Záznam: 0 · GPS iba pri živej kamere",12,0xff42e1c0);root.addView(logSummary);
         ScrollView scroll=new ScrollView(this);LinearLayout cfg=new LinearLayout(this);cfg.setOrientation(LinearLayout.VERTICAL);scroll.addView(cfg);
         LinearLayout toggles=row();roadBox=check("Pruhy",true,v->road=v);objBox=check("Vozidlá",true,v->objects=v);signBox=check("Značky",true,v->signs=v);toggles.addView(roadBox);toggles.addView(objBox);toggles.addView(signBox);cfg.addView(toggles);
+        cfg.addView(check("Identifikovať značku/model áut",true,v->identifyCars=v));
         gpsBox=check("GPS pri živej kamere",true,v->{gps=v;if(!v)stopLocation();else if(live)startLocation(true);});cfg.addView(gpsBox);
         recordBox=check("Zapisovať dopravné značky",true,v->recordSigns=v);cfg.addView(recordBox);
         plateBox=check("EČV – experimentálne OCR (voliteľné)",false,v->{if(v&&!plates)new AlertDialog.Builder(this).setTitle("Lokálne čítanie EČV").setMessage("Iba na oprávnené testovanie. Dva zhodné OCR výsledky, jeden záznam na EČV v relácii. Môže obsahovať chyby a osobné údaje. Žiadny cloud ani identifikácia majiteľa. Export je na tvoju zodpovednosť.").setPositiveButton("Zapnúť",(d,w)->{plates=true;ocrStatus="OCR čaká na vozidlo";}).setNegativeButton("Nie",(d,w)->plateBox.setChecked(false)).setOnCancelListener(d->plateBox.setChecked(false)).show();else if(!v){plates=false;ocrStatus="EČV vypnuté";log.resetPending();}});cfg.addView(plateBox);
@@ -104,7 +105,7 @@ public final class MainActivity extends ComponentActivity {
         status=text("Načítavam lokálne modely…",13,0xffe8f0fa);cfg.addView(status);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(200)));
         for(int i=0;i<root.getChildCount();i++){View v=root.getChildAt(i);if(v!=displayStage)chrome.add(v);}
-        fullBar=row();fullExit=button("Späť",v->setDisplayMode(0));fullMode=button("Živý obraz",v->setDisplayMode(displayMode==1?2:1));fullStop=button("Stop",v->stopSource());for(Button b2:new Button[]{fullExit,fullMode,fullStop})fullBar.addView(b2,new LinearLayout.LayoutParams(0,dp(48),1));
+        fullBar=row();fullExit=button("Späť",v->setDisplayMode(0));fullMode=button("Živý obraz",v->setDisplayMode(displayMode==1?2:1));fullStop=button("Stop",v->stopSource());visualMode=button("Schéma",v->{schematic=!schematic;setDisplayMode(1);});for(Button b2:new Button[]{fullExit,fullMode,visualMode,fullStop})fullBar.addView(b2,new LinearLayout.LayoutParams(0,dp(48),1));
         fullStats=text("",12,0xff42e1c0);fullStats.setPadding(dp(8),dp(4),dp(8),dp(4));root.addView(fullStats);root.addView(fullBar);fullStats.setVisibility(View.GONE);fullBar.setVisibility(View.GONE);
         getOnBackPressedDispatcher().addCallback(this,new androidx.activity.OnBackPressedCallback(true){public void handleOnBackPressed(){if(displayMode!=0)setDisplayMode(0);else{setEnabled(false);getOnBackPressedDispatcher().onBackPressed();}}});
         setContentView(root);
@@ -116,13 +117,13 @@ public final class MainActivity extends ComponentActivity {
         for(View v:chrome)v.setVisibility(full?View.GONE:View.VISIBLE);
         previewView.setVisibility(live&&mode!=1?View.VISIBLE:View.GONE);analyzed.setVisibility(mode==2?View.GONE:View.VISIBLE);
         fullBar.setVisibility(full?View.VISIBLE:View.GONE);fullStats.setVisibility(full?View.VISIBLE:View.GONE);
-        fullMode.setText(mode==1?"Živý obraz":"AI obraz");fullMode.setEnabled(live);fullStop.setEnabled(active);
+        fullMode.setText(mode==1?"Live":"AI");visualMode.setText(schematic?"Kamera":"Schéma");fullMode.setEnabled(live);fullStop.setEnabled(active);
         if(android.os.Build.VERSION.SDK_INT>=30){WindowInsetsController c=getWindow().getInsetsController();if(c!=null){if(full){c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);c.hide(WindowInsets.Type.systemBars());}else c.show(WindowInsets.Type.systemBars());}}
         else getWindow().getDecorView().setSystemUiVisibility(full?5894:0);
         if(full)root.setPadding(0,0,0,0);else{root.setPadding(dp(12),dp(10),dp(12),dp(8));root.requestApplyInsets();}
         refreshFullStats();
     }
-    void refreshFullStats(){if(fullStats!=null)fullStats.setText((displayMode==2?"LIVE":"AI · posledná spracovaná snímka")+" · "+lastMetrics+"\n"+logSummary.getText());}
+    void refreshFullStats(){if(fullStats!=null){java.util.regex.Matcher m=java.util.regex.Pattern.compile("Celkom (\\d+) ms · ([\\d.]+) FPS").matcher(lastMetrics);String perf=m.find()?m.group(2)+" FPS":"";fullStats.setText((displayMode==2?"LIVE":schematic?"2D SCHÉMA":"AI")+"  "+perf+"   ·   "+logSummary.getText());}}
     interface Change{void set(boolean v);}
     int dp(int x){return Math.round(x*getResources().getDisplayMetrics().density);}
     TextView text(String s,int size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);return t;}
@@ -130,7 +131,7 @@ public final class MainActivity extends ComponentActivity {
     Button button(String t,View.OnClickListener l){Button b=new Button(this);b.setText(t);b.setAllCaps(false);b.setTextSize(13);b.setOnClickListener(l);return b;}
     CheckBox check(String t,boolean b,Change change){CheckBox x=new CheckBox(this);x.setText(t);x.setTextSize(13);x.setChecked(b);x.setOnCheckedChangeListener((v,z)->change.set(z));return x;}
     void message(String s){if(!closed)runOnUiThread(()->{if(!closed)status.setText(s);});}
-    void buttons(){boolean ready=engine!=null&&!loading&&!closed;start.setEnabled(ready&&!active);photo.setEnabled(ready&&!active);video.setEnabled(ready&&!active);stop.setEnabled(active);importModel.setEnabled(ready&&!active);nnBox.setEnabled(ready&&!active);signState.setText(signReady?"Model značiek: načítaný":"Model značiek: CHÝBA – importuj ONNX v nastaveniach");signState.setTextColor(signReady?0xff42e1c0:0xffffb86b);if(fullMode!=null){fullMode.setEnabled(live);fullStop.setEnabled(active);}showLog.setEnabled(log.size()>0&&!active);exportCsv.setEnabled(log.size()>0&&!active);clearLog.setEnabled(log.size()>0&&!active);if(active)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
+    void buttons(){boolean ready=engine!=null&&!loading&&!closed;start.setEnabled(ready&&!active);photo.setEnabled(ready&&!active);video.setEnabled(ready&&!active);stop.setEnabled(active);importModel.setEnabled(ready&&!active);nnBox.setEnabled(ready&&!active);signState.setText(signReady?"Model značiek: načítaný":(objectReady?"Značky: iba STOP – importuj špecializovaný ONNX":"Model značiek: CHÝBA – importuj ONNX v nastaveniach"));signState.setTextColor(signReady?0xff42e1c0:0xffffb86b);if(fullMode!=null){fullMode.setEnabled(live);fullStop.setEnabled(active);}showLog.setEnabled(log.size()>0&&!active);exportCsv.setEnabled(log.size()>0&&!active);clearLog.setEnabled(log.size()>0&&!active);if(active)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
     void copyAsset(String name,File dest)throws Exception{
         if(dest.isFile()&&dest.length()>1024)return;
         File tmp=new File(dest.getParentFile(),dest.getName()+".tmp");
@@ -141,9 +142,12 @@ public final class MainActivity extends ComponentActivity {
     void loadModels(){if(loading||closed)return;loading=true;buttons();final boolean accel=nnapi;worker.execute(()->{
         RoadEngine next=null;
         try{message("Načítavam YOLOP…");copyAsset("yolop.onnx",roadFile);next=new RoadEngine();next.loadRoad(roadFile.getAbsolutePath(),accel);
+            objectReady=false;identityReady=false;String extras="";
+            try{File obj=new File(getFilesDir(),"yolox-nano.onnx");copyAsset("yolox-nano.onnx",obj);next.loadObjects(obj.getAbsolutePath(),accel);objectReady=true;}catch(Exception e){extras+="\nYOLOX: "+e.getMessage();}
+            try{next.loadIdentity(this);identityReady=true;}catch(Exception e){extras+="\nAutoVision: "+e.getMessage();}
             String signStatus;
             try{copyAsset("signs.onnx",signFile);next.loadSigns(signFile.getAbsolutePath(),accel);signReady=true;signStatus="Model značiek pripravený.";}catch(Exception e){signReady=false;signStatus="Značky: "+e.getMessage()+" · importuj kompatibilný ONNX.";}
-            RoadEngine old=engine;engine=next;next=null;if(old!=null)old.close();message("Pripravené · "+signStatus+"\nNNAPI je voliteľné; NPU/GPU sa nepotvrdzuje.");
+            RoadEngine old=engine;engine=next;next=null;if(old!=null)old.close();message("Pripravené · "+signStatus+extras+"\nNNAPI je voliteľné; NPU/GPU sa nepotvrdzuje.");
         }catch(Exception e){if(next!=null)try{next.close();}catch(Exception ignored){}message("Model: "+e.getMessage());}
         finally{loading=false;runOnUiThread(()->{if(!closed)buttons();});}
     });}
@@ -157,10 +161,11 @@ public final class MainActivity extends ComponentActivity {
     }
     void process(Bitmap src,int token)throws Exception{process(src,token,System.currentTimeMillis(),null,false);}
     void process(Bitmap src,int token,long at,DetectionLog.Fix fix,boolean camera)throws Exception{
-        try{if(token!=generation||closed)return;RoadEngine local=engine;if(local==null)throw new IllegalStateException("Model not ready");RoadEngine.Result r=local.infer(src,road,objects||(camera&&plates),signs,threshold);
+        try{if(token!=generation||closed)return;RoadEngine local=engine;if(local==null)throw new IllegalStateException("Model not ready");if(lastEngineGeneration!=token){local.resetIdentity();lastEngineGeneration=token;}
+            RoadEngine.Result r=local.infer(src,road,objects||(camera&&plates),signs,threshold,identifyCars&&objects,schematic);
             if(camera&&token==generation&&live){if(recordSigns&&signs)for(RoadEngine.Box box:r.signBoxes)log.sign(box.name,box.score,at,fix,"camera");if(plates)scheduleOcr(src,r.vehicleBoxes,at,fix,token);}
             if(token!=generation||closed||!pendingUi.compareAndSet(false,true)){r.image.recycle();return;}
-            runOnUiThread(()->{try{if(token!=generation||closed){r.image.recycle();return;}Bitmap old=displayed;displayed=r.image;analyzed.setImageBitmap(displayed);if(old!=null)old.recycle();lastMetrics=r.status.replace('\n',' ').trim();status.setText(r.status+(camera?"\n"+ocrStatus+" · model značiek: "+(signReady?"OK":"importovať ONNX"):""));updateLogSummary();refreshFullStats();}finally{pendingUi.set(false);}});
+            runOnUiThread(()->{try{if(token!=generation||closed){r.image.recycle();return;}Bitmap old=displayed;displayed=r.image;analyzed.setImageBitmap(displayed);if(old!=null)old.recycle();lastMetrics=r.status.replace('\n',' ').trim();status.setText(r.status+(camera?"\n"+ocrStatus+" · model značiek: "+(signReady?"OK":(objectReady?"iba STOP":"importovať ONNX")):""));updateLogSummary();refreshFullStats();}finally{pendingUi.set(false);}});
         }finally{src.recycle();}
     }
     void sourceError(int token,Exception e){runOnUiThread(()->{if(token==generation&&!closed){stopSource();status.setText("Analýza: "+e.getMessage());}});}
