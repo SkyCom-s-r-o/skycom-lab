@@ -69,7 +69,7 @@ public final class MainActivity extends AppCompatActivity {
     final ArrayList<Integer> availableBackends=new ArrayList<>();
     String[] backendLabels(){return availableBackends.stream().map(i->BACKENDS[i]).toArray(String[]::new);}
     void syncBackendSelection(){if(backend!=null){int pos=availableBackends.indexOf(accelerator);if(pos>=0&&backend.getSelectedItemPosition()!=pos)backend.setSelection(pos);}}
-    String lastMetrics=""; int lastEngineGeneration=-1;
+    String lastMetrics=""; int lastEngineGeneration=-1,lastLiveModelRevision=-1;
     TextView logSummary; MaterialSwitch gpsBox,plateBox,recordBox; Button exportCsv,showLog,clearLog;
     LocationManager locationManager;
     boolean gpsSubscribed=false;
@@ -84,7 +84,7 @@ public final class MainActivity extends AppCompatActivity {
     boolean exportPlates;
     final ActivityResultLauncher<String> csvPicker=registerForActivityResult(new ActivityResultContracts.CreateDocument("text/csv"),uri->{if(uri!=null&&exportSnapshot!=null){try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Súbor nedostupný");out.write(DetectionLog.csv(exportSnapshot,exportPlates).getBytes(StandardCharsets.UTF_8));message("CSV uložené.");}catch(Exception e){message("CSV: "+e.getMessage());}}exportSnapshot=null;});
     volatile RoadEngine engine; volatile boolean road=true,objects=true,signs=true,trafficLights=true,nnapi=false,active=false,closed=false,loading=false;
-    volatile float threshold=.55f,lightThreshold=.55f,signThreshold=.55f; volatile boolean detailLights=false; MaterialSwitch detailLightBox; final ArrayList<TextView[]> thresholdLabels=new ArrayList<>(); final ArrayList<Slider[]> thresholdSliders=new ArrayList<>(); volatile int generation=0;
+    volatile float threshold=.35f,lightThreshold=.60f,signThreshold=.55f; volatile boolean detailLights=false; MaterialSwitch detailLightBox; final ArrayList<TextView[]> thresholdLabels=new ArrayList<>(); final ArrayList<Slider[]> thresholdSliders=new ArrayList<>(); volatile int generation=0;
     ImageView analyzed; TextView status; Button start,stop,video,photo,importModel; MaterialSwitch roadBox,objBox,signBox,lightBox;
     ProcessCameraProvider provider; Bitmap displayed;
     File roadFile,signFile; volatile String signOrigin=""; volatile boolean signReady=false; volatile boolean objectReady=false,identityReady=false,identifyCars=false,schematic=false;
@@ -97,8 +97,8 @@ public final class MainActivity extends AppCompatActivity {
         availableBackends.add(0);if(RoadEngine.hasQnn())availableBackends.add(1);if(RoadEngine.hasNnapi())availableBackends.add(2);
         int saved=getPreferences(MODE_PRIVATE).getInt("accelerator",0);accelerator=availableBackends.contains(saved)?saved:0;nnapi=accelerator==2;
         if(saved!=accelerator){getPreferences(MODE_PRIVATE).edit().putInt("accelerator",accelerator).apply();android.util.Log.w("RoadVision","Stored backend unavailable: "+saved+"; reset to CPU");}
-        threshold=getPreferences(MODE_PRIVATE).getInt("threshold_objects",55)/100f;lightThreshold=getPreferences(MODE_PRIVATE).getInt("threshold_lights",55)/100f;signThreshold=getPreferences(MODE_PRIVATE).getInt("threshold_signs",55)/100f;
-        android.util.Log.i("RoadVision","QA8 startup: available="+RoadEngine.availableProviders()+" requested="+BACKENDS[accelerator]);
+        threshold=getPreferences(MODE_PRIVATE).getInt("threshold_objects",35)/100f;lightThreshold=getPreferences(MODE_PRIVATE).getInt("threshold_lights",60)/100f;signThreshold=getPreferences(MODE_PRIVATE).getInt("threshold_signs",55)/100f;
+        android.util.Log.i("RoadVision","QA9 startup: available="+RoadEngine.availableProviders()+" requested="+BACKENDS[accelerator]);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         locationManager=(LocationManager)getSystemService(LOCATION_SERVICE);
         diagnostics=getPreferences(MODE_PRIVATE).getBoolean("diagnostics_overlay",false);
@@ -107,7 +107,7 @@ public final class MainActivity extends AppCompatActivity {
             androidx.core.graphics.Insets a=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
             view.setPadding(a.left,a.top,a.right,a.bottom);return insets;
         });
-        toolbar=new MaterialToolbar(this);toolbar.setTitle("SKYCOM Road Vision");toolbar.setSubtitle("0.6.3 QA8 · offline AI");root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
+        toolbar=new MaterialToolbar(this);toolbar.setTitle("SKYCOM Road Vision");toolbar.setSubtitle("0.6.3 QA9 · offline AI");root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
         sourceBar=row();sourceBar.setPadding(dp(12),0,dp(12),dp(4));
         start=button("Kamera",v->requestCamera());photo=button("Foto",v->photoPicker.launch(new String[]{"image/*"}));video=RoadVisionUi.primary(this,"Video",v->videoPicker.launch(new String[]{"video/*"}));
         for(Button bt:new Button[]{start,photo,video})addWeighted(sourceBar,bt);
@@ -380,7 +380,7 @@ public final class MainActivity extends AppCompatActivity {
     }
     void process(Bitmap src,int token)throws Exception{process(src,token,System.currentTimeMillis(),null,false);}
     void process(Bitmap src,int token,long at,DetectionLog.Fix fix,boolean camera)throws Exception{
-        final int revision=modelRevision;try{if(token!=generation||closed||loading)return;RoadEngine local=engine;if(local==null)throw new IllegalStateException("Model not ready");if(lastEngineGeneration!=token){local.resetIdentity();lastEngineGeneration=token;}
+        final int revision=modelRevision;try{if(token!=generation||closed||loading)return;RoadEngine local=engine;if(local==null)throw new IllegalStateException("Model not ready");if(lastEngineGeneration!=token||lastLiveModelRevision!=revision){local.resetIdentity();lastEngineGeneration=token;lastLiveModelRevision=revision;}
             RoadEngine.Result r=local.infer(src,road,objects||(camera&&plates),signs,trafficLights,threshold,lightThreshold,signThreshold,detailLights,identifyCars&&objects,schematic);
             if(camera&&token==generation&&live){if(recordSigns&&signs)for(RoadEngine.Box box:r.signBoxes)log.sign(box.name,box.score,at,fix,"camera");if(plates)scheduleOcr(src,r.vehicleBoxes,at,fix,token);}
             if(token!=generation||closed||revision!=modelRevision||loading||!pendingUi.compareAndSet(false,true)){r.image.recycle();return;}
