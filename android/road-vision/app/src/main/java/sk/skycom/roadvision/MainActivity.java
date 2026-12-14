@@ -119,11 +119,11 @@ public final class MainActivity extends AppCompatActivity {
         displayStage=new FrameLayout(this);displayStage.setBackgroundColor(android.graphics.Color.BLACK);mediaColumn.addView(displayStage,new LinearLayout.LayoutParams(-1,0,1));
         previewView=new PreviewView(this);previewView.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);previewView.setScaleType(PreviewView.ScaleType.FIT_CENTER);previewView.setVisibility(View.GONE);
         displayStage.addView(previewView,new FrameLayout.LayoutParams(-1,-1));
-        player=new VideoReplay(this);displayStage.addView(player.texture,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
+        player=new VideoReplay(this);player.setClockChanged(()->{if(diagnostics)refreshFullStats();});displayStage.addView(player.texture,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         displayStage.addOnLayoutChangeListener((vv,l,t,rr,bb,ol,ot,orr,obb)->player.fit());
         analyzed=new ImageView(this);analyzed.setScaleType(ImageView.ScaleType.FIT_CENTER);analyzed.setBackgroundColor(android.graphics.Color.BLACK);analyzed.setContentDescription("Analyzovaná snímka");analyzed.setVisibility(View.GONE);displayStage.addView(analyzed,new FrameLayout.LayoutParams(-1,-1));
         emptyState=new TextView(this);emptyState.setText("Otvoriť video, fotografiu alebo kameru");emptyState.setTextColor(0xffe2e2e2);emptyState.setTextSize(15);emptyState.setGravity(Gravity.CENTER);displayStage.addView(emptyState,new FrameLayout.LayoutParams(-1,-1));
-        fullStats=diagnosticText();diagnosticBottom=diagnosticText();fullStats.setMaxLines(2);diagnosticBottom.setMaxLines(6);
+        fullStats=diagnosticText();diagnosticBottom=diagnosticText();fullStats.setMaxLines(3);diagnosticBottom.setMaxLines(6);
         FrameLayout.LayoutParams top=new FrameLayout.LayoutParams(-1,-2,Gravity.TOP);FrameLayout.LayoutParams bottom=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
         displayStage.addView(fullStats,top);displayStage.addView(diagnosticBottom,bottom);
         displayStage.setOnClickListener(view->{if(!hasSource())return;if(fullscreenMode){controlsVisible=!controlsVisible;refreshMenuLayout();}else setFullscreen(true);});

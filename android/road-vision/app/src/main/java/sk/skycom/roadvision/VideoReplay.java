@@ -29,8 +29,8 @@ final class VideoReplay {
     private float rate=1f;
     private static final String[] SPEED_LABELS={"0.25×","0.5×","0.75×","1×","1.5×","2×"};
     private static final float[] RATES={.25f,.5f,.75f,1f,1.5f,2f};
-    private Runnable invalidate=()->{},sample=()->{}; private Consumer<String> error=x->{};
-    private final Runnable tick=new Runnable(){public void run(){if(source==null)return;if(prepared){long now=android.os.SystemClock.elapsedRealtime();if(!dragging&&!seeking&&now-lastClockUpdate>=200){updateClock(position());lastClockUpdate=now;}if(ready()&&!dragging&&!seeking)sample.run();}handler.postDelayed(this,16);}};
+    private Runnable invalidate=()->{},sample=()->{},clockChanged=()->{}; private Consumer<String> error=x->{};
+    private final Runnable tick=new Runnable(){public void run(){if(source==null)return;if(prepared){long now=android.os.SystemClock.elapsedRealtime();if(!dragging&&!seeking&&now-lastClockUpdate>=200){updateClock(position());lastClockUpdate=now;clockChanged.run();}if(ready()&&!dragging&&!seeking)sample.run();}handler.postDelayed(this,16);}};
     VideoReplay(Context c){
         context=c;texture=new TextureView(c);texture.setVisibility(View.GONE);texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
             public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){if(source!=null)prepare(t);}
@@ -49,8 +49,9 @@ final class VideoReplay {
         play=RoadVisionUi.primaryIcon(c,R.drawable.rv_play,"Prehrať",v->toggle());stop=RoadVisionUi.icon(c,R.drawable.rv_stop,"Zastaviť a vrátiť na začiatok",v->stopPlayback());
         speed=RoadVisionUi.button(c,"1×",v->chooseSpeed());speed.setContentDescription("Rýchlosť prehrávania");
         for(MaterialButton button:new MaterialButton[]{back,play,forward,stop,speed}){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,RoadVisionUi.dp(c,48),1);p.setMargins(RoadVisionUi.dp(c,2),0,RoadVisionUi.dp(c,2),0);row.addView(button,p);}
-        controls.addView(clock);controls.addView(timeline,new LinearLayout.LayoutParams(-1,RoadVisionUi.dp(c,40)));controls.addView(row);controls.addView(aiTime);controls.setVisibility(View.GONE);enableControls(false);
+        controls.addView(clock);controls.addView(timeline,new LinearLayout.LayoutParams(-1,RoadVisionUi.dp(c,48)));controls.addView(row);controls.addView(aiTime);controls.setVisibility(View.GONE);enableControls(false);
     }
+    void setClockChanged(Runnable listener){clockChanged=listener;}
     void setDiagnostics(boolean enabled){diagnostics=enabled;aiTime.setVisibility(View.GONE); /* timestamps are displayed in the optional stage overlay */}
     private void enableControls(boolean value){for(MaterialButton b:new MaterialButton[]{back,play,forward,stop,speed})b.setEnabled(value);timeline.setEnabled(value);}
     private void updateClock(long ms){clock.setText(time(ms)+" / "+time(duration));timeline.setValue(duration>0?Math.max(0,Math.min(1000,ms*1000f/duration)):0);}
