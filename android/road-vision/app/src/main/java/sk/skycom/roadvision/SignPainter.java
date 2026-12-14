@@ -93,7 +93,7 @@ final class SignPainter {
                 if(s.kind!=SignCatalog.Kind.STRAIGHT_RIGHT)arrowAt(c,-90,37,49,.65f,WHITE);
                 if(s.kind!=SignCatalog.Kind.STRAIGHT_LEFT)arrowAt(c,90,63,49,.65f,WHITE);break;
             case PASS_LEFT:case PASS_RIGHT:case PASS_EITHER:circle(c,50,50,47,BLUE);
-                if(s.kind==SignCatalog.Kind.PASS_EITHER){arrowAt(c,135,32,51,.7f,WHITE);arrowAt(c,225,68,51,.7f,WHITE);}
+                if(s.kind==SignCatalog.Kind.PASS_EITHER){arrowAt(c,225,32,51,.7f,WHITE);arrowAt(c,135,68,51,.7f,WHITE);}
                 else arrowAt(c,s.kind==SignCatalog.Kind.PASS_RIGHT?135:225,50,50,1.05f,WHITE);break;
             case TEXT:circle(c,50,50,43,0xff60717e);circle(c,50,50,35,0xff23313d);circle(c,50,50,7,0xffa3b4c8);break;
         }
