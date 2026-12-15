@@ -13,7 +13,7 @@ final class TeslaSceneRenderer {
     void render(Canvas c,Bitmap bitmap,SceneFrame scene){
         w=bitmap.getWidth();h=bitmap.getHeight();c.drawColor(0xff111923);
         LaneModel lane=scene.lanes;
-        if(!lane.roadOutline.isEmpty()){Path road=path(lane.roadOutline,true);fill(0xff354451);c.drawPath(road,p);line(c,road,0xff74828b,Math.max(1,w*.003f));}
+        if(!lane.roadOutline.isEmpty()){Path road=path(lane.roadOutline,true);fill(0xff354451);c.drawPath(road,p);int mid=lane.roadOutline.size()/2;float edgeWidth=Math.max(1,w*.003f);line(c,path(lane.roadOutline.subList(0,mid),false),0xff74828b,edgeWidth);line(c,path(lane.roadOutline.subList(mid,lane.roadOutline.size()),false),0xff74828b,edgeWidth);}
         for(LaneModel.Region region:lane.regions){fill(region.direction==LaneModel.Direction.EGO_CANDIDATE?0xff285d53:region.direction==LaneModel.Direction.OPPOSITE?0xff813e43:0xff40505c);c.drawPath(path(region.polygon,true),p);}
         for(LaneModel.Boundary boundary:lane.boundaries){
             float width=Math.max(1.5f,w*.004f);

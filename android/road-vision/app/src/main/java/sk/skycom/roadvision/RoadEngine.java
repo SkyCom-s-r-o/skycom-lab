@@ -47,7 +47,7 @@ final class RoadEngine implements AutoCloseable {
         lightColors.keySet().retainAll(present);return output;
     }
     private void trackedGroup(List<Box> out,List<Box> group,TemporalObjectTracker tracker,float acquire,long now,boolean temporal,boolean requireConfirmed){
-        if(!temporal){tracker.clear();for(Box box:group)if(box.score>=acquire)out.add(box);return;}
+        if(!temporal){tracker.clear();for(Box box:group)if(box.score>=acquire){if(TemporalObjectTracker.heavy(box.name))out.add(new Box(box.rect,box.score,"Vozidlo",box.color));else out.add(box);}return;}
         for(TemporalObjectTracker.Result result:tracker.update(observations(group),acquire,now)){
             if(requireConfirmed&&!result.confirmed)continue;
             TemporalObjectTracker.Observation o=result.geometry;

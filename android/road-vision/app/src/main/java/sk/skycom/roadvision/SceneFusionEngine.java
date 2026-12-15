@@ -21,6 +21,7 @@ final class SceneFusionEngine {
             int start=-1,best=0;
             for(int x=0;x<=GRID;x++){boolean on=x<GRID&&road[y*GRID+x];if(on&&start<0)start=x;if(!on&&start>=0){if(x-start>best){best=x-start;lo[y]=start;hi[y]=x-1;}start=-1;}}
             if(best<8){lo[y]=hi[y]=-1;continue;}
+            if(!left.isEmpty()){float lastL=left.get(left.size()-1).x,lastR=right.get(right.size()-1).x;float overlap=Math.min(lastR,(hi[y]+1f)/GRID)-Math.max(lastL,lo[y]/(float)GRID);if(overlap<.035f){lo[y]=hi[y]=-1;break;}}
             if(!left.isEmpty()&&Math.abs(y-(left.get(left.size()-1).y*GRID-.5f))>3)break;
             left.add(new LaneModel.Point(lo[y]/(float)GRID,(y+.5f)/GRID));right.add(new LaneModel.Point((hi[y]+1f)/GRID,(y+.5f)/GRID));
         }
