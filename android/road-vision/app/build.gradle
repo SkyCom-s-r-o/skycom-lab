@@ -8,6 +8,9 @@ def researchConfig = rootProject.file('sign-model.local.properties')
 def researchProperties = new Properties()
 if (researchConfig.isFile()) researchConfig.withInputStream { researchProperties.load(it) }
 def localResearch = !reviewedModel && !reviewedDigest && !reviewedNotice && researchConfig.isFile()
+if (localResearch && System.getenv('CI') == 'true') {
+    throw new GradleException('Local research sign packs must not be used in CI distribution builds.')
+}
 if (localResearch && researchProperties.getProperty('researchOnly') != 'true') {
     throw new GradleException('Local signs config must explicitly declare researchOnly=true.')
 }
@@ -57,8 +60,8 @@ android {
         manifestPlaceholders = [roadVisionLabel: roadVisionTestBuild ? 'Road Vision TEST' : 'SKYCOM Road Vision']
         minSdk 29
         targetSdk 35
-        versionCode 10
-        versionName '0.6.3'
+        versionCode 11
+        versionName '0.7.0'
         ndk { abiFilters 'arm64-v8a' }
     }
     buildTypes {
