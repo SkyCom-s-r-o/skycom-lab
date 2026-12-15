@@ -86,7 +86,7 @@ public final class MainActivity extends AppCompatActivity {
     boolean exportPlates;
     final ActivityResultLauncher<String> csvPicker=registerForActivityResult(new ActivityResultContracts.CreateDocument("text/csv"),uri->{if(uri!=null&&exportSnapshot!=null){try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Súbor nedostupný");out.write(DetectionLog.csv(exportSnapshot,exportPlates).getBytes(StandardCharsets.UTF_8));message("CSV uložené.");}catch(Exception e){message("CSV: "+e.getMessage());}}exportSnapshot=null;});
     volatile RoadEngine engine; volatile boolean road=true,objects=true,signs=true,trafficLights=true,nnapi=false,active=false,closed=false,loading=false;
-    volatile float threshold=.35f,lightThreshold=.60f,signThreshold=.55f; volatile boolean detailLights=false; MaterialSwitch detailLightBox; final ArrayList<TextView[]> thresholdLabels=new ArrayList<>(); final ArrayList<Slider[]> thresholdSliders=new ArrayList<>(); volatile int generation=0;
+    volatile float threshold=.35f,lightThreshold=.60f,signThreshold=.55f,pedestrianThreshold=.65f,bikeThreshold=.45f; volatile boolean strictPedestrian=true,ignoreLeft=false,ignoreRight=false,ignoreBottom=false,sceneRenderer=true; volatile boolean detailLights=false; MaterialSwitch detailLightBox; final ArrayList<TextView[]> thresholdLabels=new ArrayList<>(); final ArrayList<Slider[]> thresholdSliders=new ArrayList<>(); volatile int generation=0;
     ImageView analyzed; TextView status; Button start,stop,video,photo,importModel; MaterialSwitch roadBox,objBox,signBox,lightBox;
     ProcessCameraProvider provider; Bitmap displayed;
     File roadFile,signFile; volatile String signOrigin=""; volatile boolean signReady=false; volatile boolean objectReady=false,identityReady=false,identifyCars=false,schematic=false;
@@ -102,7 +102,7 @@ public final class MainActivity extends AppCompatActivity {
         int saved=settingInt("accelerator",0);accelerator=availableBackends.contains(saved)?saved:0;nnapi=accelerator==2;
         if(saved!=accelerator){settings.edit().putInt("accelerator",accelerator).apply();android.util.Log.w("RoadVision","Stored backend unavailable: "+saved+"; reset to CPU");}
 
-        android.util.Log.i("RoadVision","QA15 startup: available="+RoadEngine.availableProviders()+" requested="+BACKENDS[accelerator]);
+        android.util.Log.i("RoadVision","QA16 startup: available="+RoadEngine.availableProviders()+" requested="+BACKENDS[accelerator]);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         locationManager=(LocationManager)getSystemService(LOCATION_SERVICE);
 
@@ -111,7 +111,7 @@ public final class MainActivity extends AppCompatActivity {
             androidx.core.graphics.Insets a=insets.getInsets(WindowInsetsCompat.Type.systemBars()|WindowInsetsCompat.Type.displayCutout());
             view.setPadding(a.left,a.top,a.right,a.bottom);return insets;
         });
-        toolbar=new MaterialToolbar(this);toolbar.setTitle("SKYCOM Road Vision");toolbar.setSubtitle("0.6.3 QA15 · offline AI");root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
+        toolbar=new MaterialToolbar(this);toolbar.setTitle("SKYCOM Road Vision");toolbar.setSubtitle("0.6.3 QA16 · offline AI");root.addView(toolbar,new LinearLayout.LayoutParams(-1,dp(64)));
         sourceBar=row();sourceBar.setPadding(dp(12),0,dp(12),dp(4));
         start=button("Kamera",v->requestCamera());photo=button("Foto",v->photoPicker.launch(new String[]{"image/*"}));video=RoadVisionUi.primary(this,"Video",v->videoPicker.launch(new String[]{"video/*"}));
         for(Button bt:new Button[]{start,photo,video})addWeighted(sourceBar,bt);
@@ -156,6 +156,12 @@ public final class MainActivity extends AppCompatActivity {
         identifyBox=check("Značka a model automobilu",identifyCars,v->{identifyCars=v;saveBool("ai_identify",v);invalidateAiFeatures();});detection.addView(identifyBox);
         detection.addView(button("Iba semafory",v->onlyTrafficLights()));
         LinearLayout sensitivity=RoadVisionUi.section(this,cfg,"Citlivosť","Samostatné prahy; zmena prepočíta pozastavenú snímku.");sensitivity.addView(thresholdControls());
+        LinearLayout sceneSettings=RoadVisionUi.section(this,cfg,"Scéna a filtre","Experimentálna geometria. Neurčené smery zostávajú sivé; zóny ignorovania zapni iba pre interiér.");
+        sceneSettings.addView(check("Perspektívna 2.5D scéna",sceneRenderer,v->{sceneRenderer=v;saveBool("scene_renderer",v);invalidateAiFeatures();}));
+        sceneSettings.addView(check("Prísnejšie overovanie chodcov",strictPedestrian,v->{strictPedestrian=v;saveBool("strict_pedestrian",v);invalidateAiFeatures();}));
+        sceneSettings.addView(check("Ignorovať ľavý dolný roh (25 % × 44 %)",ignoreLeft,v->{ignoreLeft=v;saveBool("ignore_left",v);invalidateAiFeatures();}));
+        sceneSettings.addView(check("Ignorovať pravý dolný roh (25 % × 44 %)",ignoreRight,v->{ignoreRight=v;saveBool("ignore_right",v);invalidateAiFeatures();}));
+        sceneSettings.addView(check("Ignorovať spodných 17 %",ignoreBottom,v->{ignoreBottom=v;saveBool("ignore_bottom",v);invalidateAiFeatures();}));
         LinearLayout performance=RoadVisionUi.section(this,cfg,"Výkon a zobrazenie","Nastavenia akcelerácie a diagnostika.");
         quality=new Spinner(this);quality.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Balanced · 1280 px","Fast · 960 px","Eco · 640 px"}));
         quality.setSelection(captureLongEdge==640?2:captureLongEdge==960?1:0);
@@ -190,7 +196,8 @@ public final class MainActivity extends AppCompatActivity {
     private void restoreSettings(){
         threshold=restoredThreshold("threshold_objects",35);
         lightThreshold=restoredThreshold("threshold_lights",60);
-        signThreshold=restoredThreshold("threshold_signs",55);
+        signThreshold=restoredThreshold("threshold_signs",55);pedestrianThreshold=restoredThreshold("threshold_pedestrian",65);bikeThreshold=restoredThreshold("threshold_bike",45);
+        strictPedestrian=settingBool("strict_pedestrian",true);ignoreLeft=settingBool("ignore_left",false);ignoreRight=settingBool("ignore_right",false);ignoreBottom=settingBool("ignore_bottom",false);sceneRenderer=settingBool("scene_renderer",true);
         road=settingBool("ai_road",true);objects=settingBool("ai_objects",true);
         trafficLights=settingBool("ai_lights",true);signs=settingBool("ai_signs",true);
         detailLights=settingBool("ai_detail_lights",false);identifyCars=settingBool("ai_identify",false);
@@ -296,20 +303,21 @@ public final class MainActivity extends AppCompatActivity {
     String backendReport(){RoadEngine current=engine;return "ORT EP: "+(current==null?"načítavam":RoadEngine.availableProviders())+"\nPožadovaný: "+BACKENDS[accelerator]+(loading?" · načítavam…":loadedAccelerator<0?" · modely nenačítané":" · načítaná voľba "+BACKENDS[loadedAccelerator])+(loadIssue.isEmpty()?"":"\n"+loadIssue)+(current==null?"":"\n"+current.backendReport());}
     void showPerformance(){android.os.PowerManager pm=(android.os.PowerManager)getSystemService(POWER_SERVICE);String thermal=pm==null?"?":String.valueOf(pm.getCurrentThermalStatus());new MaterialAlertDialogBuilder(this).setTitle("Performance monitor").setMessage(backendReport()+"\n\nAI výstup: "+String.format(Locale.US,"%.1f FPS",renderedFps)+"\nThermal status: "+thermal+" (0 = normálny, 6 = shutdown)\n\n"+lastMetrics+"\n\nProfil EP po 8 úspešných inferenciách; počty sú udalosti uzlov, nie percento výkonu NPU.").setPositiveButton("OK",null).show();}
     void invalidateAiFeatures(){modelRevision++;if(replay){replayRevision++;replayDirty=true;/* retain existing AI frame until replacement arrives */if(!player.playing())sampleReplay(generation);}}
-    int thresholdPercent(int type){return Math.round((type==0?threshold:type==1?lightThreshold:signThreshold)*100);}
-    String thresholdText(int type){return new String[]{"Objekty","Semafory","Značky"}[type]+": "+thresholdPercent(type)+" %";}
+    SceneOptions sceneOptions(){return new SceneOptions(pedestrianThreshold,bikeThreshold,strictPedestrian,ignoreLeft,ignoreRight,ignoreBottom,sceneRenderer);}
+    int thresholdPercent(int type){return Math.round((type==0?threshold:type==1?lightThreshold:type==2?signThreshold:type==3?pedestrianThreshold:bikeThreshold)*100);}
+    String thresholdText(int type){return new String[]{"Vozidlá a objekty","Semafory","Značky","Chodci","Motocykle a bicykle"}[type]+": "+thresholdPercent(type)+" %";}
     void setThresholdPercent(int type,int requested){
         int next=Math.max(10,Math.min(90,requested));if(next==thresholdPercent(type))return;
-        if(type==0)threshold=next/100f;else if(type==1)lightThreshold=next/100f;else signThreshold=next/100f;
-        settings.edit().putInt(new String[]{"threshold_objects","threshold_lights","threshold_signs"}[type],next).apply();
+        if(type==0)threshold=next/100f;else if(type==1)lightThreshold=next/100f;else if(type==2)signThreshold=next/100f;else if(type==3)pedestrianThreshold=next/100f;else bikeThreshold=next/100f;
+        settings.edit().putInt(new String[]{"threshold_objects","threshold_lights","threshold_signs","threshold_pedestrian","threshold_bike"}[type],next).apply();
         for(TextView[] labels:thresholdLabels)labels[type].setText(thresholdText(type));
         for(Slider[] sliders:thresholdSliders)if(Math.round(sliders[type].getValue())!=next)sliders[type].setValue(next);
         invalidateAiFeatures();refreshFullStats();
     }
     LinearLayout thresholdControls(){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
-        TextView[] labels=new TextView[3];Slider[] sliders=new Slider[3];
-        for(int i=0;i<3;i++){final int type=i;LinearLayout line=row();TextView label=text(thresholdText(i),14,0);label.setGravity(Gravity.CENTER);labels[i]=label;
+        TextView[] labels=new TextView[5];Slider[] sliders=new Slider[5];
+        for(int i=0;i<5;i++){final int type=i;LinearLayout line=row();TextView label=text(thresholdText(i),14,0);label.setGravity(Gravity.CENTER);labels[i]=label;
             line.addView(button("−5",v->setThresholdPercent(type,thresholdPercent(type)-5)),new LinearLayout.LayoutParams(0,dp(44),1));line.addView(label,new LinearLayout.LayoutParams(0,dp(44),3));line.addView(button("+5",v->setThresholdPercent(type,thresholdPercent(type)+5)),new LinearLayout.LayoutParams(0,dp(44),1));panel.addView(line);
             Slider seek=new Slider(this);sliders[i]=seek;seek.setValueFrom(10);seek.setValueTo(90);seek.setStepSize(1);seek.setValue(thresholdPercent(i));seek.addOnChangeListener((slider,value,user)->{if(user)setThresholdPercent(type,Math.round(value));});panel.addView(seek,new LinearLayout.LayoutParams(-1,dp(48)));
         }
@@ -409,7 +417,7 @@ public final class MainActivity extends AppCompatActivity {
     void process(Bitmap src,int token)throws Exception{process(src,token,System.currentTimeMillis(),null,false);}
     void process(Bitmap src,int token,long at,DetectionLog.Fix fix,boolean camera)throws Exception{
         final int revision=modelRevision;try{if(token!=generation||closed||loading)return;RoadEngine local=engine;if(local==null)throw new IllegalStateException("Model not ready");if(lastEngineGeneration!=token||lastLiveModelRevision!=revision){local.resetIdentity();lastEngineGeneration=token;lastLiveModelRevision=revision;}
-            RoadEngine.Result r=local.infer(src,road,objects||(camera&&plates),signs,trafficLights,threshold,lightThreshold,signThreshold,detailLights,identifyCars&&objects,schematic,camera);
+            RoadEngine.Result r=local.infer(src,road,objects||(camera&&plates),signs,trafficLights,threshold,lightThreshold,signThreshold,detailLights,identifyCars&&objects,schematic,camera,sceneOptions());
             if(camera&&token==generation&&live){if(recordSigns&&signs)for(RoadEngine.Box box:r.signBoxes)log.sign(box.name,box.score,at,fix,"camera");if(plates)scheduleOcr(src,r.vehicleBoxes,at,fix,token);}
             if(token!=generation||closed||revision!=modelRevision||loading||!pendingUi.compareAndSet(false,true)){r.image.recycle();return;}
             runOnUiThread(()->{try{if(token!=generation||closed||revision!=modelRevision||loading){r.image.recycle();return;}Bitmap old=displayed;displayed=r.image;analyzed.setImageBitmap(displayed);if(camera&&!aiFault)cameraFrameReady=true;updateCameraLayers();if(old!=null)old.recycle();long now=SystemClock.elapsedRealtime();if(lastUiFrame>0&&now>lastUiFrame){double instant=1000.0/(now-lastUiFrame);renderedFps=renderedFps==0?instant:renderedFps*.8+instant*.2;}lastUiFrame=now;lastMetrics=r.status.trim();status.setText(r.status+(camera?"\n"+ocrStatus+" · model značiek: "+(signReady?"OK":(objectReady?"iba STOP":"importovať ONNX")):""));if(now-lastSummaryAt>=500){updateLogSummary();lastSummaryAt=now;}refreshFullStats();}finally{pendingUi.set(false);}});
@@ -434,14 +442,14 @@ public final class MainActivity extends AppCompatActivity {
         Bitmap frame;
         try{frame=player.capture(captureLongEdge,replayDirty);}catch(RuntimeException e){videoBusy.set(false);return;}
         if(frame==null){videoBusy.set(false);return;}
-        replayDirty=false;final int rev=replayRevision;final boolean lanes=road,objs=objects,sgn=signs,lights=trafficLights,id=identifyCars&&objects,scheme=schematic;final float th=threshold,lt=lightThreshold,st=signThreshold;final boolean detail=detailLights,temporalSigns=player.playing();final long mediaMs=player.position();
+        replayDirty=false;final int rev=replayRevision;final boolean lanes=road,objs=objects,sgn=signs,lights=trafficLights,id=identifyCars&&objects,scheme=schematic;final float th=threshold,lt=lightThreshold,st=signThreshold;final boolean detail=detailLights,temporalSigns=player.playing();final SceneOptions options=sceneOptions();final long mediaMs=player.position();
         worker.execute(()->{
             RoadEngine.Result result=null;boolean posted=false;
             try{
                 if(token!=generation||rev!=replayRevision||closed)return;
                 RoadEngine local=engine;if(local==null)return;
                 if(lastEngineGeneration!=token||analyzedRevision!=rev){local.resetIdentity();lastEngineGeneration=token;analyzedRevision=rev;}
-                result=local.infer(frame,lanes,objs,sgn,lights,th,lt,st,detail,id,scheme,temporalSigns);
+                result=local.infer(frame,lanes,objs,sgn,lights,th,lt,st,detail,id,scheme,temporalSigns,options);
                 final RoadEngine.Result out=result;result=null;posted=true;
                 runOnUiThread(()->{try{
                     if(token!=generation||rev!=replayRevision||closed||!replay){out.image.recycle();return;}
